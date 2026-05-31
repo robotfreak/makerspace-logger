@@ -1,0 +1,227 @@
+# 🔧 Makerspace Machine Logger
+
+Distributed RFID-authenticated usage logging system for makerspace machines.
+
+## Architecture
+
+```
+┌─────────────────────────────────────────┐
+│         Proxmox Server (LXC/VM)         │
+│  ┌───────────────────────────────────┐  │
+│  │   Makerspace Logger (Flask)       │  │
+│  │   • SQLite DB + WAL mode          │  │
+│  │   • REST API (for ESP32)          │  │
+│  │   • PrusaLink polling             │  │
+│  │   • Telegram notifications        │  │
+│  │   • Web Dashboard                 │  │
+│  └───────────────────────────────────┘  │
+└─────────────────────────────────────────┘
+            │
+    ┌───────┴───────┐
+    │               │
+┌───▼────┐     ┌────▼────┐
+│ESP32   │     │ESP32    │
+│+RFID   │     │+RFID    │
+│+E-Paper│     │+E-Paper │
+│Core One│     │Laser    │
+└────────┘     └─────────┘
+    │               │
+┌───▼───────────┐   │
+│ Prusa Core One│   │ (manual API)
+│ (PrusaLink)   │   │
+└───────────────┘   └──────────────┘
+                    │ Vinyl Plotter  │
+                    └────────────────┘
+```
+
+## Quick Start
+
+### 1. Deploy Server on Proxmox
+
+```bash
+# On your Proxmox host, create an Ubuntu 22.04 LXC container
+# Then inside the container:
+
+apt update && apt install -y git docker.io docker-compose
+
+# Clone repo
+git clone https://github.com/your-org/makerspace-logger.git
+cd makerspace-logger
+
+# Configure
+cp .env.example .env
+nano .env  # Add your Telegram bot token and admin chat ID
+
+# Start
+docker-compose up -d --build
+```
+
+### 2. Configure Telegram Bot
+
+1. Message [@BotFather](https://t.me/BotFather) on Telegram
+2. Create a new bot (`/newbot`) and copy the token
+3. Send `/start` to your new bot
+4. Get your chat ID: `https://api.telegram.org/bot<TOKEN>/getUpdates`
+5. Add both to `.env`
+
+### 3. Register Your Prusa Core One
+
+Open the dashboard at `http://<proxmox-container-ip>:5000`
+
+1. Click **+ Add Machine**
+2. Fill in:
+   - **ID:** `prusacoreone_01`
+   - **Name:** `Prusa Core One`
+   - **Type:** `3D Printer`
+   - **API Host:** Printer's IP address
+   - **API Key:** From printer Settings → Network → API Key
+   - **API Type:** `prusalink`
+3. Click Save
+
+### 4. Flash ESP32 Terminal
+
+#### Hardware
+- ESP32-S3-DevKitC-1
+- PN532 NFC module (I2C)
+- Waveshare 2.9" e-Paper display
+
+#### Wiring
+| PN532 | ESP32-S3 |
+|-------|----------|
+| VCC   | 3.3V     |
+| GND   | GND      |
+| SDA   | GPIO 8   |
+| SCL   | GPIO 9   |
+| IRQ   | GPIO 4   |
+
+#### Build & Flash
+```bash
+cd esp32-firmware
+# Edit src/config.h with your WiFi SSID and server URL
+pio run --target upload
+```
+
+#### Provisioning
+1. Power on ESP32 — it auto-registers with the server
+2. On dashboard → **Terminals**, find your new terminal
+3. Click **Provision** and assign it to `prusacoreone_01`
+4. ESP32 fetches config and shows "Ready to print"
+
+### 5. Register a User
+
+1. On dashboard → **Users** → **Register User**
+2. Enter name, click **Capture**
+3. Scan the RFID card on any terminal
+4. Enter the UID shown on the terminal display
+5. Click Save
+
+### 6. Test
+
+**Authorized print:**
+1. Scan your card on the terminal near the Core One
+2. Dashboard shows "Session started" ✅
+3. Start a print from PrusaSlicer or PrusaConnect
+4. Watch the dashboard → job appears as "running"
+5. When done: Telegram notification with duration and filament
+
+**Unauthorized print:**
+1. Do NOT scan any card
+2. Start a print from PrusaSlicer
+3. Server detects it within ~6 seconds and **ABORTS** the job
+4. Dashboard shows job as "cancelled_unauthorized"
+5. Telegram alert received
+
+## API Reference
+
+### `POST /api/v1/scan`
+Called by ESP32 when a card is scanned.
+
+```json
+{
+  "machine_id": "prusacoreone_01",
+  "rfid_uid": "A1B2C3D4"
+}
+```
+
+Response:
+```json
+{
+  "authorized": true,
+  "user_name": "Peter",
+  "expires_at": "2025-04-27T14:35:00"
+}
+```
+
+### `POST /api/v1/terminal/register`
+Called by ESP32 on boot.
+
+```json
+{
+  "terminal_id": "terminal_abc123"
+}
+```
+
+### `GET /api/v1/terminal/config?terminal_id=abc123`
+ESP32 polls this for its machine assignment.
+
+### `POST /api/v1/usage/start` / `POST /api/v1/usage/end`
+For machines without network APIs (laser, plotter), the ESP32 calls these manually.
+
+## Dashboard Features
+
+- **Stats cards:** Jobs, hours, unauthorized attempts (7 days)
+- **Machines table:** Online/offline status, API config
+- **Recent activity:** Live feed of scans & prints
+- **User management:** Register, deactivate RFID cards
+- **Terminal provisioning:** Assign new ESP32s to machines
+
+## Database
+
+SQLite with WAL mode enabled. Data persisted in `./data/makerspace.db`.
+
+For **multi-server setups** or heavy loads, switch to PostgreSQL by:
+1. Setting `DATABASE_PATH` to a `postgresql://` URI
+2. Adding `psycopg2-binary` to `requirements.txt`
+
+## Security Notes
+
+- PrusaLink API key must not be exposed publicly
+- ESP32 → server communication runs over local network
+- Consider adding HTTPS reverse proxy (nginx + Let's Encrypt) if exposing dashboard externally
+- `.env` contains secrets — never commit it
+
+## Troubleshooting
+
+### ESP32 not registering
+```
+Check WiFi credentials in config.h
+Verify server is reachable: curl http://SERVER:5000/api/v1/machines
+Check container network: docker exec makerspace-logger ip addr
+```
+
+### Unauthorized prints not being aborted
+```
+Verify PrusaLink API: curl -H "X-Api-Key: KEY" http://PRINTER_IP/api/v1/status
+Check server logs: docker logs -f makerspace-logger
+```
+
+### Database locked
+```
+SQLite WAL mode is enabled by default. If you see DB locks,
+ensure only one process accesses the DB file.
+```
+
+## Hardware BOM (per terminal)
+
+| Item | Est. Cost |
+|------|----------|
+| ESP32-S3-DevKitC-1 | €8 |
+| PN532 NFC Module | €6 |
+| Waveshare 2.9" e-Paper | €15 |
+| USB-C Cable + PSU | €5 |
+| 3D-printed enclosure | €2 |
+| **Total** | **~€36** |
+
+## License
+
+MIT — built by makers, for makers.

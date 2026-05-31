@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Makerspace Logger</title>
+<style>
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:system-ui,-apple-system,sans-serif; background:#0f172a; color:#e2e8f0; line-height:1.6; }
+.container { max-width:1400px; margin:0 auto; padding:20px; }
+h1 { margin-bottom:1rem; text-align:center; font-size:1.8rem; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; margin-bottom:24px; }
+.card { background:#1e293b; border-radius:12px; padding:16px; border:1px solid #334155; }
+.card h2 { font-size:.9rem; color:#94a3b8; margin-bottom:8px; text-transform:uppercase; }
+.stat-value { font-size:2rem; font-weight:700; color:#38bdf8; }
+.stat-label { color:#94a3b8; font-size:.85rem; }
+table { width:100%; border-collapse:collapse; font-size:.88rem; }
+th,td { padding:8px 10px; text-align:left; border-bottom:1px solid #334155; }
+th { color:#94a3b8; text-transform:uppercase; font-size:.75rem; }
+.badge { padding:3px 8px; border-radius:10px; font-size:.75rem; font-weight:600; display:inline-block; }
+.badge.ok  { background:#064e3b; color:#34d399; }
+.badge.err { background:#7f1d1d; color:#f87171; }
+.badge.warn{ background:#78350f; color:#fbbf24; }
+.btn { background:#2563eb; color:white; border:none; padding:6px 14px; border-radius:6px; cursor:pointer; font-size:.85rem; }
+.btn:hover { background:#1d4ed8; }
+.btn-small { padding:3px 10px; font-size:.78rem; }
+.btn-danger{ background:#dc2626; }
+.btn-danger:hover{ background:#b91c1c; }
+.bal-pos { color:#34d399; font-weight:600; }
+.bal-low { color:#fbbf24; font-weight:600; }
+.bal-zero{ color:#f87171; font-weight:600; }
+.form-group{ margin-bottom:10px; }
+label { display:block; margin-bottom:4px; color:#94a3b8; font-size:.85rem; }
+input,select{ width:100%; padding:6px 10px; background:#0f172a; border:1px solid #334155; color:#e2e8f0; border-radius:4px; font-size:.9rem; }
+.modal-bg { display:none; position:fixed; top:0;left:0; width:100%;height:100%; background:rgba(0,0,0,.7); z-index:100; justify-content:center; align-items:center; }
+.modal-bg.active { display:flex; }
+.modal { background:#1e293b; border-radius:12px; padding:20px; width:90%; max-width:420px; border:1px solid #334155; }
+.modal h2 { margin-bottom:14px; font-size:1.1rem; }
+.log-row{ display:flex; gap:10px; padding:6px 0; border-bottom:1px solid #334155; font-size:.85rem; }
+.log-time{ color:#64748b; min-width:100px; }
+.log-user{ color:#38bdf8; font-weight:600; }
+.section{ margin-bottom:24px; }
+.section-header{ display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+.section-header h2{ font-size:1.05rem; }
+
+/* Active Jobs */
+.job-card { background:#1e293b; border-radius:12px; padding:14px; border:1px solid #334155; margin-bottom:12px; }
+.job-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+.job-machine { font-weight:700; color:#38bdf8; font-size:1rem; }
+.job-state { padding:3px 10px; border-radius:10px; font-size:.75rem; font-weight:600; }
+.job-state.printing { background:#064e3b; color:#34d399; }
+.job-state.paused { background:#78350f; color:#fbbf24; }
+.job-filename { color:#94a3b8; font-size:.85rem; margin-bottom:10px; word-break:break-all; }
+.job-detail-row { display:flex; gap:12px; flex-wrap:wrap; font-size:.82rem; margin-bottom:8px; }
+.job-detail-item { background:#0f172a; padding:4px 10px; border-radius:6px; }
+.job-detail-label { color:#64748b; font-size:.7rem; text-transform:uppercase; }
+.job-detail-val { color:#e2e8f0; font-weight:600; }
+.job-user { color:#34d399; font-weight:600; font-size:.85rem; margin-bottom:6px; }
+.job-progress-bg { height:8px; background:#334155; border-radius:4px; overflow:hidden; }
+.job-progress-fill { height:100%; background:#38bdf8; border-radius:4px; transition:width 1s; }
+</style>
+</head>
+<body>
+<div class="container">
+    <h1>🔧 Makerspace Logger</h1>
+
+    <div class="grid">
+        <div class="card"><h2>Jobs (7d)</h2><div class="stat-value" id="stat-jobs">-</div><div class="stat-label">Total</div></div>
+        <div class="card"><h2>Duration</h2><div class="stat-value" id="stat-hours">-</div><div class="stat-label">Hours</div></div>
+        <div class="card"><h2>Failed</h2><div class="stat-value" id="stat-unauthorized">-</div><div class="stat-label">Unauthorized</div></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>🕐 Active Sessions (Manual)</h2></div>
+        <div class="card" id="active-sessions"><p style="color:#64748b">No active sessions</p></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>🖨️ Active Jobs</h2></div>
+        <div class="card" id="active-jobs"><p style="color:#64748b">No active jobs</p></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>Machines</h2><button class="btn btn-small" onclick="showAddMachine()">+ Add</button></div>
+        <div class="card"><table><thead><tr><th>Name</th><th>Type</th><th>Location</th><th>Status</th><th>Last</th></tr></thead>
+            <tbody id="machines-body"><tr><td colspan="5" style="color:#64748b">Loading...</td></tr></tbody>
+        </table></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>Activity</h2></div>
+        <div class="card" id="activity-feed"><p style="color:#64748b">Loading...</p></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>Users</h2><button class="btn btn-small" onclick="showAddUser()">+ Reg</button></div>
+        <div class="card"><table><thead><tr><th>Name</th><th>RFID UID</th><th>Mode</th><th>Balance</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="users-body"><tr><td colspan="6" style="color:#64748b">Loading...</td></tr></tbody>
+        </table></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>Guest Cards</h2><button class="btn btn-small" onclick="showAddGuestCard()">+ Add</button></div>
+        <div class="card"><table><thead><tr><th>Name</th><th>RFID UID</th><th>Balance</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="guestcards-body"><tr><td colspan="5" style="color:#64748b">Loading...</td></tr></tbody>
+        </table></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>🧵 Filaments</h2><div><button class="btn btn-small" onclick="showAddFilament()">+ Add</button><button class="btn btn-small" onclick="showFilamentDiscovery()">🔎 Scan NFC</button></div></div>
+        <div class="card"><table><thead><tr><th>Color</th><th>Brand</th><th>Material</th><th>Rest</th><th>Temp</th><th>Tag UID</th><th>Action</th></tr></thead>
+            <tbody id="filaments-body"><tr><td colspan="7" style="color:#64748b">Loading...</td></tr></tbody>
+        </table></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>Pricing</h2><button class="btn btn-small" onclick="showSetPricing()">+ Set</button></div>
+        <div class="card"><table><thead><tr><th>Machine</th><th>Mode</th><th>€/h</th><th>€/g</th><th>€/Blatt</th><th>Min €</th></tr></thead>
+            <tbody id="pricing-body"><tr><td colspan="6" style="color:#64748b">Loading...</td></tr></tbody>
+        </table></div>
+    </div>
+
+    <div class="section">
+        <div class="section-header"><h2>Terminals</h2><button class="btn btn-small" onclick="showPairing()">+ Pair</button></div>
+        <div class="card"><table><thead><tr><th>ID</th><th>Machine</th><th>Status</th><th>Seen</th><th>IP</th></tr></thead>
+            <tbody id="terminals-body"><tr><td colspan="5" style="color:#64748b">Loading...</td></tr></tbody>
+        </table></div>
+    </div>
+</div>
+
+<!-- Modals -->
+<div class="modal-bg" id="modal-machine"><div class="modal"><h2>Add Machine</h2>
+    <div class="form-group"><label>ID</label><input id="m-id" placeholder="prusacoreone_01"></div>
+    <div class="form-group"><label>Name</label><input id="m-name" placeholder="Prusa Core One"></div>
+    <div class="form-group"><label>Type</label><select id="m-type"><option value="3dprinter">3D-Printer</option><option value="laser">Laser</option><option value="plotter">Vinyl Plotter</option><option value="cnc">CNC</option></select></div>
+    <div class="form-group"><label>Location</label><input id="m-location" placeholder="Room A"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-machine')" style="background:#475569">Cancel</button><button class="btn" onclick="addMachine()">Save</button></div>
+</div></div>
+
+<div class="modal-bg" id="modal-user"><div class="modal"><h2>Register User</h2>
+    <div class="form-group"><label>Name</label><input id="u-name"></div>
+    <div class="form-group"><label>Email</label><input id="u-email"></div>
+    <div class="form-group"><label>RFID UID</label><input id="u-rfid"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-user')" style="background:#475569">Cancel</button><button class="btn" onclick="addUser()">Save</button></div>
+</div></div>
+
+<div class="modal-bg" id="modal-guestcard"><div class="modal"><h2>Add Guest Card</h2>
+    <div class="form-group"><label>Name</label><input id="gc-name"></div>
+    <div class="form-group"><label>RFID UID</label><input id="gc-rfid"></div>
+    <div class="form-group"><label>Initial Balance €</label><input id="gc-balance" type="number" step="0.01" value="5.00"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-guestcard')" style="background:#475569">Cancel</button><button class="btn" onclick="addGuestCard()">Save</button></div>
+</div></div>
+
+<div class="modal-bg" id="modal-recharge"><div class="modal"><h2>Recharge Card</h2>
+    <p id="recharge-card-info" style="margin-bottom:10px;color:#94a3b8"></p>
+    <div class="form-group"><label>Amount €</label><input id="recharge-amount" type="number" step="0.01" value="5.00"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-recharge')" style="background:#475569">Cancel</button><button class="btn" onclick="doRecharge()">Recharge</button></div>
+</div></div>
+
+<div class="modal-bg" id="modal-user-recharge"><div class="modal"><h2>Recharge User</h2>
+    <p id="recharge-user-info" style="margin-bottom:10px;color:#94a3b8"></p>
+    <div class="form-group"><label>Amount €</label><input id="recharge-user-amount" type="number" step="0.01" value="10.00"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-user-recharge')" style="background:#475569">Cancel</button><button class="btn" onclick="doUserRecharge()">Recharge</button></div>
+</div></div>
+
+<div class="modal-bg" id="modal-pricing"><div class="modal"><h2>Set Pricing</h2>
+    <div class="form-group"><label>Machine</label><select id="p-machine"><option>Loading...</option></select></div>
+    <div class="form-group"><label>Mode</label><select id="p-mode" onchange="onPricingModeChange()"><option value="flat_hourly">Flat Hourly</option><option value="time_and_material">Time+Material</option><option value="flat_per_sheet">Flat per Sheet</option></select></div>
+    <div class="form-group" id="p-group-hourly"><label>Hourly Rate €</label><input id="p-hourly" type="number" step="0.01" value="1.50"></div>
+    <div class="form-group" id="p-group-material"><label>Material Rate €/g</label><input id="p-material" type="number" step="0.01" value="0.05"></div>
+    <div class="form-group" id="p-group-sheet" style="display:none"><label>Sheet Rate €/Blatt</label><input id="p-sheet" type="number" step="0.01" value="2.00"></div>
+    <div class="form-group"><label>Min Balance €</label><input id="p-minimum" type="number" step="0.01" value="2.00"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-pricing')" style="background:#475569">Cancel</button><button class="btn" onclick="setPricing()">Save</button></div>
+</div></div>
+
+<div class="modal-bg" id="modal-filament"><div class="modal"><h2><span id="f-modal-title">Add Filament</span></h2>
+    <input type="hidden" id="f-edit-id">
+    <div class="form-group"><label>NFC Tag UID</label><input id="f-tag-uid" placeholder="04AB12CD"></div>
+    <div class="form-group"><label>Brand</label><input id="f-brand" placeholder="Prusament"></div>
+    <div class="form-group"><label>Material</label><select id="f-material">
+        <option value="PLA">PLA</option><option value="PETG">PETG</option>
+        <option value="ABS">ABS</option><option value="ASA">ASA</option>
+        <option value="TPU">TPU</option><option value="NYLON">NYLON</option>
+        <option value="PC">PC</option><option value="WOOD">WOOD</option>
+        <option value="METAL_FILL">METAL FILL</option><option value="CARBON_FILL">CARBON FILL</option>
+    </select></div>
+    <div class="form-group"><label>Color Name</label><input id="f-color-name" placeholder="Galaxy Black"></div>
+    <div class="form-group"><label>Color Hex</label><input id="f-color-hex" placeholder="#000000"></div>
+    <div class="form-group"><label>Remaining (g)</label><input id="f-remaining" type="number" value="1000"></div>
+    <div class="form-group"><label>Spool Weight (g)</label><input id="f-spool-weight" type="number" value="1000"></div>
+    <div class="form-group"><label>Diameter (mm)</label><input id="f-diameter" type="number" step="0.01" value="1.75"></div>
+    <div class="form-group"><label>Nozzle °C</label><input id="f-nozzle" type="number" value="210"></div>
+    <div class="form-group"><label>Bed °C</label><input id="f-bed" type="number" value="60"></div>
+    <div class="form-group"><label>Notes</label><input id="f-notes" placeholder="e.g. PETG-CF"></div>
+    <div style="text-align:right;margin-top:12px">
+        <button class="btn" onclick="closeModal('modal-filament')" style="background:#475569">Cancel</button>
+        <button class="btn" id="f-save-btn" onclick="saveFilament()">Save</button>
+    </div>
+</div></div>
+
+<div class="modal-bg" id="modal-pairing"><div class="modal"><h2>Register RFID Card</h2>
+    <div id="pairing-step-1">
+        <div class="form-group"><label>Select Terminal</label><select id="pair-terminal"><option>Loading terminals...</option></select></div>
+        <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-pairing')" style="background:#475569">Cancel</button><button class="btn" onclick="startPairing()">Start Pairing</button></div>
+    </div>
+    <div id="pairing-step-2" style="display:none">
+        <p id="pairing-status" style="text-align:center;padding:20px;color:#94a3b8">Waiting for card scan...</p>
+        <div id="pairing-detected" style="display:none">
+            <p style="color:#38bdf8;font-weight:700;text-align:center;margin-bottom:12px">Card detected!</p>
+            <p id="pairing-uid" style="text-align:center;font-family:monospace;color:#cbd5e1;margin-bottom:16px"></p>
+            <div class="form-group"><label>Type</label><select id="pair-type" onchange="onPairTypeChange()"><option value="user">Member</option><option value="guest">Guest Card</option></select></div>
+            <div id="pair-user-select" class="form-group"><label>Select Member</label><select id="pair-user"><option>Loading users...</option></select></div>
+            <div id="pair-guest-form" style="display:none">
+                <div class="form-group"><label>Name</label><input id="pair-guest-name" placeholder="Guest name"></div>
+                <div class="form-group"><label>Initial Balance €</label><input id="pair-guest-balance" type="number" step="0.01" value="0.00"></div>
+            </div>
+        </div>
+        <div style="text-align:right;margin-top:16px"><button class="btn" onclick="cancelPairing()" style="background:#475569">Cancel</button><button class="btn" id="pair-assign-btn" onclick="doAssignPairing()" disabled style="opacity:0.5">Assign</button></div>
+    </div>
+</div></div>
+
+<div class="modal-bg" id="modal-filament-scan"><div class="modal"><h2>🔎 NFC Spule scannen</h2>
+    <div id="filament-scan-step-1">
+        <div class="form-group"><label>Terminal</label><select id="disc-terminal"><option>Loading...</option></select></div>
+        <p style="color:#94a3b8;font-size:.9rem;margin-top:8px">Die Filamenttag wird gelesen.</p>
+        <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-filament-scan')" style="background:#475569">Cancel</button><button class="btn" onclick="startFilamentDiscovery()">Scan</button></div>
+    </div>
+    <div id="filament-scan-step-2" style="display:none">
+        <p id="filament-scan-status" style="text-align:center;padding:20px;color:#94a3b8">Spule am Terminal auflegen...</p>
+        <div id="filament-scan-found" style="display:none">
+            <p style="color:#38bdf8;font-weight:700;text-align:center;margin-bottom:12px">Tag erkannt!</p>
+            <p id="filament-scan-uid" style="text-align:center;font-family:monospace;color:#cbd5e1;margin-bottom:16px"></p>
+        </div>
+        <div style="text-align:right;margin-top:16px"><button class="btn" onclick="cancelFilamentDiscovery()" style="background:#475569">Cancel</button></div>
+    </div>
+</div></div>
+
+<div class="modal-bg" id="modal-end-session"><div class="modal"><h2>End Session</h2>
+    <p id="end-session-info" style="margin-bottom:10px;color:#94a3b8"></p>
+    <div class="form-group" id="end-sheet-group" style="display:none"><label>Number of Sheets</label><input id="end-sheets" type="number" min="0" value="1"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal('modal-end-session')" style="background:#475569">Cancel</button><button class="btn btn-danger" onclick="doEndSession()">End Session</button></div>
+</div></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

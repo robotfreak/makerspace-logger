@@ -1,0 +1,4 @@
+server/venv/
+.env
+esp32-firmware/
+*.pyc
