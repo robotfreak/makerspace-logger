@@ -618,6 +618,44 @@ async function doEndSession() {
     } catch(e) { alert(e.message); }
 }
 
+// ── SpoolMan ───────────────────────────────────────────────
+async function loadSpoolManStatus() {
+    try {
+        const s = await api('GET', '/spoolman/status');
+        const badge = document.getElementById('spoolman-badge');
+        const actions = document.getElementById('spoolman-actions');
+        const toggleBtn = document.getElementById('spoolman-toggle-btn');
+        if (!badge) return;
+        if (s.healthy) {
+            badge.className = s.enabled ? 'badge ok' : 'badge warn';
+            badge.textContent = s.enabled ? 'SpoolMan: synced' : 'SpoolMan: paused';
+        } else {
+            badge.className = 'badge err';
+            badge.textContent = 'SpoolMan: offline';
+        }
+        if (actions) actions.style.display = 'inline-block';
+        if (toggleBtn) toggleBtn.textContent = s.enabled ? 'Pause' : 'Enable';
+    } catch(e) {
+        const badge = document.getElementById('spoolman-badge');
+        if (badge) { badge.className = 'badge err'; badge.textContent = 'SpoolMan: error'; }
+    }
+}
+
+async function toggleSpoolMan() {
+    try {
+        await api('POST', '/spoolman/toggle', {});
+        loadSpoolManStatus();
+    } catch(e) { alert(e.message); }
+}
+
+async function syncAllToSpoolMan() {
+    try {
+        const r = await api('POST', '/spoolman/sync', {});
+        alert(`Synced ${r.synced || 0} filaments to SpoolMan.`);
+        loadSpoolManStatus();
+    } catch(e) { alert(e.message); }
+}
+
 // ── Init ───────────────────────────────────────────────────
 function init() {
     console.log('[DASHBOARD] init starting');
@@ -631,7 +669,8 @@ function init() {
     loadPricing();
     loadLogs();
     loadTerminals();
-    setInterval(() => { loadStats(); loadActiveSessions(); loadLogs(); loadTerminals(); loadGuestCards(); loadActiveJobs(); loadFilaments(); }, 5000);
+    loadSpoolManStatus();
+    setInterval(() => { loadStats(); loadActiveSessions(); loadLogs(); loadTerminals(); loadGuestCards(); loadActiveJobs(); loadFilaments(); loadSpoolManStatus(); }, 5000);
     console.log('[DASHBOARD] init complete');
 }
 
@@ -668,6 +707,9 @@ window.startPairing = startPairing;
 window.onPairTypeChange = onPairTypeChange;
 window.doAssignPairing = doAssignPairing;
 window.cancelPairing = cancelPairing;
+// SpoolMan dashboard handlers
+window.toggleSpoolMan = toggleSpoolMan;
+window.syncAllToSpoolMan = syncAllToSpoolMan;
 // Close modals on background click
 document.addEventListener('click', (e) => {
     if (e.target.classList.contains('modal-bg')) e.target.style.display = 'none';

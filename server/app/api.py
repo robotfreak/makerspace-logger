@@ -3,6 +3,7 @@
 from flask import Blueprint, request, jsonify, current_app
 from datetime import datetime, timedelta
 from app.models import User, GuestCard, MachinePricing, Filament
+from app import spoolman_client
 
 api_bp = Blueprint('api', __name__)
 
@@ -789,6 +790,15 @@ def create_filament():
         notes=data.get('notes')
     )
     filament_id = current_app.db.add_filament(filament)
+
+    # Sync to SpoolMan if enabled
+    if data.get('sync_to_spoolman', True):
+        filament.id = filament_id
+        try:
+            spoolman_client.sync_filament(filament)
+        except Exception as e:
+            current_app.logger.warning(f"[SpoolMan] Sync failed for new filament: {e}")
+
     return jsonify({"id": filament_id, "message": "Filament created"}), 201
 
 
@@ -829,6 +839,16 @@ def update_filament_endpoint(filament_id):
     success = current_app.db.update_filament(filament_id, **updates)
     if not success:
         return jsonify({"error": "filament not found"}), 404
+
+    # Sync to SpoolMan if remaining_g or other fields changed
+    if spoolman_client.is_sync_enabled():
+        updated = current_app.db.get_filament_by_id(filament_id)
+        if updated:
+            try:
+                spoolman_client.sync_filament(updated)
+            except Exception as e:
+                current_app.logger.warning(f"[SpoolMan] Sync failed on update: {e}")
+
     return jsonify({"ok": True})
 
 
@@ -918,6 +938,66 @@ def assign_filament_to_session():
             "diameter_mm": filament.diameter_mm
         }
     })
+
+
+@api_bp.route('/filament/weight', methods=['POST'])
+def update_filament_weight():
+    """Terminal reports weighed remaining weight for a filament tag."""
+    data = request.get_json() or {}
+    tag_uid = data.get('tag_uid', '').upper().strip()
+    remaining_g = data.get('remaining_g')
+
+    if not tag_uid or remaining_g is None:
+        return jsonify({"error": "tag_uid and remaining_g required"}), 400
+
+    db = current_app.db
+    filament = db.get_filament_by_tag_uid(tag_uid)
+    if not filament:
+        return jsonify({"error": "filament_not_found"}), 404
+
+    # Update our DB
+    db.update_filament(filament.id, remaining_g=float(remaining_g))
+
+    # Sync to SpoolMan
+    if spoolman_client.is_sync_enabled():
+        try:
+            spoolman_client.sync_weight_change(tag_uid, float(remaining_g))
+        except Exception as e:
+            current_app.logger.warning(f"[SpoolMan] Weight sync failed: {e}")
+
+    return jsonify({"ok": True, "remaining_g": remaining_g})
+
+
+# ── SpoolMan Settings ────────────────────────────────────────
+
+@api_bp.route('/spoolman/status', methods=['GET'])
+def spoolman_status():
+    return jsonify({
+        "enabled": spoolman_client.is_sync_enabled(),
+        "healthy": spoolman_client.health_check(),
+    })
+
+
+@api_bp.route('/spoolman/toggle', methods=['POST'])
+def spoolman_toggle():
+    data = request.get_json() or {}
+    enabled = data.get('enabled', not spoolman_client.is_sync_enabled())
+    spoolman_client.enable_sync(enabled)
+    return jsonify({"ok": True, "enabled": enabled})
+
+
+@api_bp.route('/spoolman/sync', methods=['POST'])
+def spoolman_sync_all():
+    """Admin: force sync all active filaments to SpoolMan."""
+    count = 0
+    for f in current_app.db.list_filaments():
+        if f.is_active:
+            try:
+                spoolman_client.sync_filament(f)
+                count += 1
+            except Exception:
+                pass
+    return jsonify({"ok": True, "synced": count})
 
 
 # ── Active Jobs ──────────────────────────────────────────────────────────

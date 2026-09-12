@@ -63,6 +63,13 @@ input,select{ width:100%; padding:6px 10px; background:#0f172a; border:1px solid
 <body>
 <div class="container">
     <h1>🔧 Makerspace Logger</h1>
+    <div style="text-align:center;margin-bottom:12px">
+        <span id="spoolman-badge" style="display:inline-block;padding:4px 12px;border-radius:8px;font-size:.8rem;font-weight:600;" class="badge err">SpoolMan: checking...</span>
+        <span id="spoolman-actions" style="display:none;margin-left:8px">
+            <button class="btn btn-small" onclick="toggleSpoolMan()" id="spoolman-toggle-btn">Enable</button>
+            <button class="btn btn-small" onclick="syncAllToSpoolMan()" title="Force sync all filaments">↻ Sync</button>
+        </span>
+    </div>
 
     <div class="grid">
         <div class="card"><h2>Jobs (7d)</h2><div class="stat-value" id="stat-jobs">-</div><div class="stat-label">Total</div></div>

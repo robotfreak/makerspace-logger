@@ -115,6 +115,7 @@ class Filament:
     notes: Optional[str] = None
     is_active: bool = True
     created_at: Optional[datetime] = None
+    spoolman_spool_id: Optional[int] = None
 
     # Material density map  (g/cm³)  — used to compute length from weight
     _DENSITY: ClassVar[Dict[str, float]] = {

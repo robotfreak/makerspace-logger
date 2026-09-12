@@ -177,11 +177,11 @@ class Database:
             conn.executescript(SCHEMA)
             # Idempotent migrations for guest card support
             self._migrate_guest_card_columns(conn)
-            self._migrate_plotter_columns(conn)
             self._migrate_pricing_columns(conn)
             self._migrate_filaments_columns(conn)
+            self._migrate_spoolman_column(conn)
             conn.commit()
-    
+
     def _migrate_guest_card_columns(self, conn):
         """Add guest_card_id, job_id, job_started_at to sessions, guest_card_id to usage_logs, user billing fields if not present."""
         cols_sessions = [row[1] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()]
@@ -863,6 +863,12 @@ class Database:
             conn.commit()
             return cur.rowcount > 0
 
+    def _migrate_spoolman_column(self, conn):
+        """Add spoolman_spool_id to filaments if not present."""
+        cols = [row[1] for row in conn.execute("PRAGMA table_info(filaments)").fetchall()]
+        if "spoolman_spool_id" not in cols:
+            conn.execute("ALTER TABLE filaments ADD COLUMN spoolman_spool_id INTEGER")
+
     def _row_to_filament(self, row: sqlite3.Row) -> Filament:
         # created_at may be ISO format with 'T' or plain text; parse safely
         created_at_raw = row["created_at"]
@@ -890,5 +896,6 @@ class Database:
             diameter_mm=row["diameter_mm"],
             notes=row["notes"],
             is_active=bool(row["is_active"]),
-            created_at=created_at
+            created_at=created_at,
+            spoolman_spool_id=row["spoolman_spool_id"] if "spoolman_spool_id" in row.keys() else None
         )
