@@ -193,6 +193,7 @@ async function loadFilaments() {
                 <td><code style="font-size:.75rem">${esc(f.tag_uid)}</code></td>
                 <td>
                     <span class="badge ${badgeClass}">${badgeText}</span>
+                    <a class="btn btn-small" style="margin-left:4px;text-decoration:none" target="_blank" rel="noopener" href="/labelwerk/filament/${Number(f.id)}" title="Label in Labelwerk öffnen">🏷 Label</a>
                     <button class="btn btn-small" style="margin-left:4px" onclick="showEditFilament(${f.id},'${esc(f.tag_uid)}','${esc(f.brand||'')}','${esc(f.material)}','${esc(f.color_name||'')}','${esc(f.color_hex||'')}','${f.remaining_g||0}','${f.spool_weight_g||0}','${f.diameter_mm||1.75}','${f.nozzle_temp_c||210}','${f.bed_temp_c||60}','${esc(f.notes||'')}')">Edit</button>
                     <button class="btn btn-small danger" onclick="deleteFilament(${f.id})">Del</button>
                 </td>

@@ -1,13 +1,45 @@
 """Web dashboard routes."""
 
-from flask import Blueprint, jsonify, request, send_from_directory, current_app
+import os
+from urllib.parse import urlencode
+
+from flask import Blueprint, jsonify, request, send_from_directory, current_app, redirect
 from app.models import Machine
 
 dashboard_bp = Blueprint('dashboard', __name__)
 
+# Labelwerk (github.com/robotfreak/labelwerk) läuft mit print_server.py auf dem Rechner am Drucker.
+# Der Link wird im Browser geöffnet, deshalb ist localhost dort der eigene Rechner.
+LABELWERK_URL = os.getenv('LABELWERK_URL', 'http://localhost:8765')
+
 @dashboard_bp.route('/')
 def index():
     return send_from_directory('static', 'index.html')
+
+@dashboard_bp.route('/labelwerk/filament/<int:filament_id>')
+def labelwerk_filament(filament_id):
+    """Öffnet Labelwerk mit einem vorbelegten Filament-Label für diese Spule."""
+    f = current_app.db.get_filament_by_id(filament_id)
+    if not f:
+        return "Filament not found", 404
+    g = f.spool_weight_g or 0
+    weight = (f"{g / 1000:g} kg".replace('.', ',') if g >= 1000 else f"{g} g") if g else ''
+    params = {
+        'tpl': 'filament',
+        'fid': f.id,
+        'tag': f.tag_uid or '',
+        'material': f.material or '',
+        'brand': f.brand or '',
+        'color': f.color_name or '',
+        'dia': '2,85 mm' if f.diameter_mm and abs(f.diameter_mm - 2.85) < 0.1 else '1,75 mm',
+        'weight': weight,
+        'nozzle': f.nozzle_temp_c or '',
+        'bed': f.bed_temp_c or '',
+        'drying': '',  # kennt der Logger nicht; in Labelwerk von Hand ergänzen
+    }
+    if f.color_hex:
+        params['hex'] = f.color_hex
+    return redirect(LABELWERK_URL.rstrip('/') + '/?' + urlencode(params))
 
 @dashboard_bp.route('/static/<path:filename>')
 def static_files(filename):

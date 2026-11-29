@@ -173,6 +173,10 @@ For machines without network APIs (laser, plotter), the ESP32 calls these manual
 - **Machines table:** Online/offline status, API config
 - **Recent activity:** Live feed of scans & prints
 - **User management:** Register, deactivate RFID cards
+- **Filament labels:** "🏷 Label" in the filament list opens the spool in
+  [Labelwerk](https://github.com/robotfreak/labelwerk) (`/labelwerk/filament/<id>`) and prints it on a
+  Phomemo label printer. Set `LABELWERK_URL` if Labelwerk does not run on `http://localhost:8765`.
+  Labelwerk can also list all spools via `GET /api/v1/filaments`.
 - **Terminal provisioning:** Assign new ESP32s to machines
 
 ## Database
