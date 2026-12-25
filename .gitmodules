@@ -1,0 +1,3 @@
+[submodule "esp32-firmware"]
+	path = esp32-firmware
+	url = ./esp32-firmware

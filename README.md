@@ -34,6 +34,26 @@ Distributed RFID-authenticated usage logging system for makerspace machines.
                     └────────────────┘
 ```
 
+## Current Deployment (Stand 2026-12-25, Pi 500)
+
+| Dienst | Service | Status |
+|---|---|---|
+| Flask Server :8080 | `makerspace-logger.service` | active |
+| Web Dashboard | `makerspace-dashboard.service` | active |
+| USB-Serial-Bridge | `usb-serial-bridge.service` | active |
+
+Die Firmware liegt als **Git-Submodule** in `esp32-firmware/` (eigene Historie,
+URL `./esp32-firmware`). Nach Klon des Root-Repos: `git submodule update --init`.
+
+**Firmware-Kommunikationsmodus:** Terminal ↔ Server läuft aktuell über **USB-Serial**
+(`USE_USB_SERIAL 1` in `src/config.h`), weil das WLAN (in-berlin-events) Client-Isolation
+hat. Der Python-Proxy `server/usb_serial_bridge.py` liest `/dev/ttyUSB0` und reicht an
+`localhost:8080/api/v1` durch. Verifiziert: `/register` → 201, `/config` → 200, Waage ✓.
+Zurück auf WiFi: `USE_USB_SERIAL 0` in `config.h` setzen und neu flashen.
+
+**Offener Punkt:** RFID-Scan-Loop über die Brücke (Karte scannen → `/scan` → Server-Log
+→ DB-Eintrag) — noch nicht live verifiziert.
+
 ## Quick Start
 
 ### 1. Deploy Server on Proxmox

@@ -1,6 +1,5 @@
 server/venv/
 .env
-esp32-firmware/
 *.pyc
 
 # SQLite-Datenbanken (werden zur Laufzeit angelegt)
