@@ -24,6 +24,7 @@ print("=" * 60)
 
 # ── Setup ────────────────────────────────────────────────────
 app = create_app()
+app.config['ADMIN_PASSWORD'] = 'test'  # the recharge endpoint needs the admin login
 
 db = app.db
 
@@ -174,7 +175,7 @@ with app.test_client() as client:
 
 # ── Step 13: Recharge and scan again ───────────────────────
 with app.test_client() as client:
-    r = client.post(f'/api/v1/guest-cards/{card_id}/recharge', json={'amount_euro': 5.00})
+    r = client.post(f'/api/v1/guest-cards/{card_id}/recharge', json={'amount_euro': 5.00}, auth=('admin', 'test'))
     assert r.status_code == 200
     print(f"✅ Step 13: Recharged +€5.00")
     

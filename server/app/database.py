@@ -389,7 +389,7 @@ class Database:
         now = datetime.now()
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM sessions WHERE machine_id = ? "
+                "SELECT * FROM sessions WHERE machine_id = ? AND authorized = 1 "
                 "AND (expires_at > ? OR job_id IS NOT NULL) "
                 "ORDER BY scanned_at DESC LIMIT 1",
                 (machine_id, now)

@@ -24,4 +24,4 @@ echo "  URL:    http://$(hostname -I | awk '{print $1}'):8080"
 echo "========================================="
 
 # Use Flask dev server for testing (easier debugging than gunicorn)
-python -c "from app import create_app; app = create_app(); app.run(host='0.0.0.0', port=8080, debug=True)"
+python -c "from app import create_app; app = create_app(); app.run(host='0.0.0.0', port=8080, debug=True, use_reloader=False)"

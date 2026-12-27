@@ -1,8 +1,24 @@
 """Makerspace Logger — Flask application factory."""
 
 import os
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 from flask import Flask
 from apscheduler.schedulers.background import BackgroundScheduler
+
+def _acquire_poller_lock(db_path):
+    """Only one process per database may poll, otherwise every print is billed twice."""
+    if fcntl is None:
+        return True
+    lock = open(db_path + '.poller.lock', 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return None
+    return lock  # keep the file open, closing it releases the lock
 
 def create_app(config_class=None):
     app = Flask(__name__, static_folder='static', static_url_path='/static')
@@ -35,7 +51,14 @@ def create_app(config_class=None):
     
     # Initialize machine poller (if any machines are configured)
     from app.machine_poller import MachinePoller
-    app.poller = MachinePoller(app.db, app.telegram)
+    app.poller = MachinePoller(
+        app.db, app.telegram,
+        abort_unauthorized=app.config.get('ABORT_UNAUTHORIZED', True)
+    )
+    
+    # Access control
+    from app.auth import check_access
+    app.before_request(check_access)
     
     # Register blueprints
     from app.api import api_bp
@@ -45,14 +68,18 @@ def create_app(config_class=None):
     
     # Start background scheduler
     scheduler = BackgroundScheduler()
-    scheduler.add_job(
-        func=app.poller.poll_all,
-        trigger='interval',
-        seconds=3,
-        id='machine_poller',
-        replace_existing=True
-    )
-    scheduler.start()
+    app.poller_lock = _acquire_poller_lock(db_path)
+    if app.poller_lock:
+        scheduler.add_job(
+            func=app.poller.poll_all,
+            trigger='interval',
+            seconds=3,
+            id='machine_poller',
+            replace_existing=True
+        )
+        scheduler.start()
+    else:
+        print("[POLLER] Another process already polls this database, not starting a second poller.")
     
     # Store scheduler reference on app for potential shutdown hooks
     app.scheduler = scheduler

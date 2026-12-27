@@ -19,6 +19,13 @@ class Config:
     TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
     TELEGRAM_ADMIN_CHAT_ID = os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '')
     
+    # Access control
+    ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')    # user name: admin
+    TERMINAL_TOKEN = os.environ.get('TERMINAL_TOKEN', '')    # header X-Terminal-Token
+    
+    # False: unauthorized prints are only logged and reported, not aborted
+    ABORT_UNAUTHORIZED = os.environ.get('ABORT_UNAUTHORIZED', 'true').strip().lower() not in ('false', '0', 'no', 'off')
+    
     # Server
     HOST = os.environ.get('HOST', '0.0.0.0')
     PORT = int(os.environ.get('PORT', 5000))

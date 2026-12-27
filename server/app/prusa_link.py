@@ -84,32 +84,16 @@ class PrusaLinkClient:
         status = self.get_status()
         return status.state in ("PRINTING", "PAUSED", "FINISHED", "STOPPED")
     
-    def abort_job(self) -> bool:
-        """Abort the current job using OctoPrint-compatible endpoint.
-        Falls back to DELETE /api/v1/job for Prusa-specific API."""
-        # 1) Try OctoPrint-compatible endpoint first (Prusa Core One)
+    def abort_job(self, job_id: Optional[int] = None) -> bool:
+        """Stop the running job via DELETE /api/v1/job/{id}. True if the printer accepted it."""
         try:
-            url = f"http://{self.base_url.split('/')[-1]}/api/job"
-            resp = requests.request(
-                "POST", url,
-                headers={**self.headers, "Content-Type": "application/json"},
-                json={"command": "cancel"},
-                timeout=self.timeout
-            )
-            if resp.status_code == 204:
-                return True
-        except Exception:
-            pass
-        
-        # 2) Fallback: DELETE /api/v1/job (older PrusaLink API)
-        try:
-            self._request("DELETE", "v1/job")
-            return True
-        except requests.exceptions.HTTPError as e:
-            if e.response and e.response.status_code == 409:  # No job running
+            if job_id is None:
+                job_id = self.get_status().job_id
+            if job_id is None:
                 return False
-            return False
-        except Exception:
+            self._request("DELETE", f"v1/job/{job_id}")
+            return True
+        except requests.exceptions.RequestException:
             return False
     
     def get_telemetry(self) -> Dict[str, Any]:
@@ -127,7 +111,7 @@ class PrusaLinkClient:
     def get_job_info(self) -> Dict[str, Any]:
         """OctoPrint-compatible /api/job endpoint.
         Returns dict with 'job.file' and 'progress'."""
-        url = f"http://{self.base_url.split('/')[-1]}/api/job"
+        url = f"{self.base_url}/job"
         try:
             resp = requests.get(url, headers=self.headers, timeout=self.timeout)
             resp.raise_for_status()
@@ -139,7 +123,7 @@ class PrusaLinkClient:
         """OctoPrint-compatible /api/files/local/{filename} endpoint.
         Returns dict with 'gcodeAnalysis' which may contain filament length."""
         safe_name = filename.replace(' ', '+')  # basic url encoding
-        url = f"http://{self.base_url.split('/')[-1]}/api/files/local/{safe_name}"
+        url = f"{self.base_url}/files/local/{safe_name}"
         try:
             resp = requests.get(url, headers=self.headers, timeout=self.timeout)
             resp.raise_for_status()
@@ -198,7 +182,7 @@ class PrusaLinkClient:
     def _download_gcode(self, filename: str) -> Optional[str]:
         """Download raw GCODE content from printer storage."""
         safe_name = filename.replace(' ', '+')
-        url = f"http://{self.base_url.split('/')[-1]}/api/files/local/{safe_name}"
+        url = f"{self.base_url}/files/local/{safe_name}"
         try:
             # PrusaLink files endpoint supports ?download=1 for raw file
             resp = requests.get(f"{url}?download=1", headers=self.headers, timeout=30)

@@ -70,7 +70,7 @@ cd makerspace-logger
 
 # Configure
 cp .env.example .env
-nano .env  # Add your Telegram bot token and admin chat ID
+nano .env  # Add Telegram bot token, admin chat ID and ADMIN_PASSWORD
 
 # Start
 docker-compose up -d --build
@@ -208,6 +208,14 @@ For **multi-server setups** or heavy loads, switch to PostgreSQL by:
 2. Adding `psycopg2-binary` to `requirements.txt`
 
 ## Security Notes
+
+- Dashboard and admin API need a login: user `admin`, password `ADMIN_PASSWORD` from `.env`.
+  Without a password both stay locked.
+- Set `TERMINAL_TOKEN` once the terminal firmware sends it as `X-Terminal-Token`. Until then the
+  terminal endpoints (scan, register, config, usage, filament weight) are open in the local network.
+- `GET /api/v1/filaments` stays open so that Labelwerk can read the spool list.
+- Set `ABORT_UNAUTHORIZED=false` for a trial phase that only logs and reports.
+- Run exactly one gunicorn worker. The printer poller runs inside the app process.
 
 - PrusaLink API key must not be exposed publicly
 - ESP32 → server communication runs over local network

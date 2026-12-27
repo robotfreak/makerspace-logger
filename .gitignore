@@ -7,3 +7,4 @@ server/venv/
 *.db-wal
 *.db-shm
 *.db-journal
+*.poller.lock

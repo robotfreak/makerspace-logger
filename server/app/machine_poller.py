@@ -10,12 +10,16 @@ from app.database import Database
 class MachinePoller:
     """Polls all active machines, enforces authorization, manages session lifecycle."""
     
-    def __init__(self, db: Database, telegram):
+    def __init__(self, db: Database, telegram, abort_unauthorized: bool = True):
         self.db = db
+        self.abort_unauthorized = abort_unauthorized  # False = only log and notify
         self.telegram = telegram
         self._clients: Dict[str, PrusaLinkClient] = {}
         self._last_state: Dict[str, str] = {}      # machine_id -> printer state
         self._last_job_id: Dict[str, Optional[int]] = {}  # machine_id -> job_id
+        self._active: Dict[str, bool] = {}         # machine_id -> print in progress
+        self._unauthorized: Dict[str, dict] = {}   # machine_id -> {log_id, job_id, stopped}
+        self._last_print_time: Dict[str, int] = {}  # machine_id -> last reported time_printing
         self._running_logs: Dict[str, int] = {}    # machine_id -> log_id
         self._last_status: Dict[str, Optional[PrinterStatus]] = {}
         self._job_estimates: Dict[str, Optional[float]] = {}  # machine_id -> estimated filament mm
@@ -49,25 +53,37 @@ class MachinePoller:
                 print(f"[POLLER] {machine_id} is offline")
             return
         
-        prev_state = self._last_state.get(machine_id, "UNKNOWN")
         prev_job_id = self._last_job_id.get(machine_id)
         self._last_state[machine_id] = status.state
-        self._last_job_id[machine_id] = status.job_id
+        if status.job_id is not None:
+            self._last_job_id[machine_id] = status.job_id
         self._last_status[machine_id] = status  # Store for active jobs API
         
-        is_printing = status.state in ("PRINTING", "PAUSED")
-        was_printing = prev_state in ("PRINTING", "PAUSED")
+        # Offline phases do not touch _active, so a network drop is not a job end.
+        was_printing = self._active.get(machine_id, False)
+        if status.state in ("ATTENTION", "BUSY"):
+            # Waiting for the user (e.g. filament change) or crash recovery: neither start nor end.
+            is_printing = was_printing
+        else:
+            is_printing = status.state in ("PRINTING", "PAUSED")
+        self._active[machine_id] = is_printing
+        if is_printing and status.time_printing:
+            self._last_print_time[machine_id] = status.time_printing
         
         # ── CASE 1: Job just started ────────────────────────────────────
         if is_printing and not was_printing:
             self._on_job_started(machine_id, client, status)
         
         # ── CASE 2: Job running, check for job ID change (new unauthorized job) ──
+        elif is_printing and machine_id in self._unauthorized:
+            self._on_unauthorized_running(machine_id, client, status)
+        
         elif is_printing and was_printing:
             self._on_job_running(machine_id, status, prev_job_id)
         
         # ── CASE 3: Job ended ───────────────────────────────────────────
         elif not is_printing and was_printing:
+            self._unauthorized.pop(machine_id, None)
             self._on_job_ended(machine_id, client, status)
         
         # ── CASE 4: Idle with stale session ──────────────────────────────
@@ -80,23 +96,31 @@ class MachinePoller:
     
     def _on_job_started(self, machine_id: str, client: PrusaLinkClient, status: PrinterStatus):
         """Handle new print detection."""
+        self._last_print_time[machine_id] = status.time_printing or 0
         session = self.db.get_active_session(machine_id)
         
         # ── Unauthorized: no active session ─────────────────────────────
         if not session:
-            print(f"[POLLER] Unauthorized print on {machine_id}: {status.filename}. Aborting.")
-            success = client.abort_job()
+            print(f"[POLLER] Unauthorized print on {machine_id}: {status.filename}.")
+            stopped = self.abort_unauthorized and client.abort_job(status.job_id)
             
             log_id = self.db.start_usage_log(
                 machine_id=machine_id,
                 status='cancelled_unauthorized'
             )
-            self.db.end_usage_log(log_id, 'cancelled_unauthorized', 0)
+            self.db.end_usage_log(log_id, 'cancelled_unauthorized', 0, {"aborted": stopped})
+            self._unauthorized[machine_id] = {
+                "log_id": log_id, "job_id": status.job_id, "stopped": stopped
+            }
             
+            if not self.abort_unauthorized:
+                result = "👀 log only, not aborted"
+            else:
+                result = "✅ aborted" if stopped else "❌ abort failed, retrying"
             self.telegram.notify(
-                f"🚫 *Unauthorized print aborted on {machine_id}*\n"
+                f"🚫 *Unauthorized print on {machine_id}*\n"
                 f"File: `{status.filename or 'unknown'}`\n"
-                f"Abort: {'✅' if success else '❌ failed'}"
+                f"{result}"
             )
             return
         
@@ -151,9 +175,26 @@ class MachinePoller:
             + filament_warning
         )
     
+    def _on_unauthorized_running(self, machine_id: str, client: PrusaLinkClient, status: PrinterStatus):
+        """Unauthorized print is still running: accept a late scan, otherwise retry the abort."""
+        entry = self._unauthorized[machine_id]
+        same_job = status.job_id in (None, entry["job_id"])
+        if entry["stopped"] and same_job:
+            return  # Printer accepted the abort and is winding down
+        
+        if not same_job or self.db.get_active_session(machine_id):
+            del self._unauthorized[machine_id]
+            self._on_job_started(machine_id, client, status)
+            return
+        
+        if self.abort_unauthorized and client.abort_job(status.job_id):
+            entry["stopped"] = True
+            self.db.end_usage_log(entry["log_id"], 'cancelled_unauthorized', 0, {"aborted": True})
+            self.telegram.notify(f"🚫 *Unauthorized print on {machine_id}*\n✅ aborted after retry")
+    
     def _on_job_running(self, machine_id: str, status: PrinterStatus, prev_job_id: Optional[int]):
         """Detect job ID change during an ongoing print (new unauthorized job sneaked in)."""
-        if status.job_id is None or status.job_id == prev_job_id:
+        if status.job_id is None or prev_job_id is None or status.job_id == prev_job_id:
             return  # Same job or no job ID available
         
         # Job ID changed! Someone started a new job without new auth
@@ -190,8 +231,11 @@ class MachinePoller:
             del self._running_logs[machine_id]
             return
         
-        # Use printer's own time_printing for exact duration (handles pauses correctly)
-        duration = status.time_printing or 0
+        filament = self.db.get_filament_by_id(log.filament_id) if log.filament_id else None
+        
+        # The printer drops the job data once it is finished, so use the last time it reported.
+        last_print_time = self._last_print_time.pop(machine_id, 0)
+        duration = status.time_printing or last_print_time
         if duration == 0 and log.started_at:
             duration = int((datetime.now() - log.started_at).total_seconds())
         
@@ -229,7 +273,6 @@ class MachinePoller:
         self._job_estimates.pop(machine_id, None)
 
         # Attach filament info to metadata for easy querying
-        filament = self.db.get_filament_by_id(log.filament_id) if log.filament_id else None
         if filament:
             meta["filament"] = {
                 "id": filament.id,
@@ -263,9 +306,9 @@ class MachinePoller:
                 charged_user = self.db.get_user_by_id(log.user_id)
         
         # ── End session job, shorten expiry back to 5 min ──────────────
-        session = self.db.get_active_session(machine_id)
-        if session and session.job_id is not None:
-            self.db.end_session_job(session.id)
+        # Use the session of this job: someone else may have scanned in the meantime.
+        if log.session_id:
+            self.db.end_session_job(log.session_id)
         
         # ── Notify ──────────────────────────────────────────────────────
         who = "unknown"
@@ -397,7 +440,7 @@ class MachinePoller:
         for machine_id, status in self._last_status.items():
             if not status:
                 continue
-            if status.state not in ("PRINTING", "PAUSED"):
+            if not self._active.get(machine_id):
                 continue
             
             # Find session and user/card info
@@ -424,7 +467,7 @@ class MachinePoller:
                 "filename": status.filename,
                 "user_name": user_name or "Unknown",
                 "guest_card_id": guest_card_id,
-                "progress_percent": round(progress * 100, 1),
+                "progress_percent": round(progress, 1),
                 "elapsed_seconds": elapsed,
                 "remaining_seconds": remaining,
                 "temp_nozzle": status.temp_nozzle,

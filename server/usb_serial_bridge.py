@@ -39,6 +39,10 @@ def main():
     parser.add_argument("--server", default="http://localhost:8080", help="Flask server URL")
     parser.add_argument("--api-prefix", default="/api/v1", help="API prefix")
     args = parser.parse_args()
+    
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("TERMINAL_TOKEN"):
+        headers["X-Terminal-Token"] = os.environ["TERMINAL_TOKEN"]
 
     # Find port
     port = args.port
@@ -111,14 +115,14 @@ def main():
                 # Make HTTP request
                 try:
                     if method == "GET":
-                        resp = requests.get(url, timeout=10)
+                        resp = requests.get(url, headers=headers, timeout=10)
                     elif method == "POST":
                         resp = requests.post(url, json=json.loads(body) if body else {},
-                                           headers={"Content-Type": "application/json"},
+                                           headers=headers,
                                            timeout=10)
                     else:
                         resp = requests.request(method, url, data=body,
-                                               headers={"Content-Type": "application/json"},
+                                               headers=headers,
                                                timeout=10)
 
                     status = resp.status_code
@@ -137,6 +141,8 @@ def main():
 
                 # Send response back to ESP32
                 res_obj = {"s": status, "b": resp_body}
+                if "i" in req:  # request id, lets the terminal discard late answers
+                    res_obj["i"] = req["i"]
                 res_str = "RES:" + json.dumps(res_obj) + "\n"
                 ser.write(res_str.encode("utf-8"))
                 ser.flush()
