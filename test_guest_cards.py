@@ -6,12 +6,17 @@ Simulates the full lifecycle without a real Prusa printer.
 
 import os
 import sys
+import tempfile
 
-os.environ['DATABASE_PATH'] = '/home/pi/makerspace-logger/data/makerspace.db'
-os.environ['TELEGRAM_BOT_TOKEN'] = ''
-os.environ['TELEGRAM_ADMIN_CHAT_ID'] = ''
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server'))
 
-sys.path.insert(0, '/home/pi/makerspace-logger/server')
+# .env overrides environment variables, so change the config itself:
+# never touch the real database, never send Telegram messages
+from config import Config
+tmp = tempfile.TemporaryDirectory()
+Config.DATABASE_PATH = os.path.join(tmp.name, 'test.db')
+Config.TELEGRAM_BOT_TOKEN = ''
+Config.TELEGRAM_ADMIN_CHAT_ID = ''
 
 from app import create_app
 from app.models import MachinePricing, GuestCard

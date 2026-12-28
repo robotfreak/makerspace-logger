@@ -3,7 +3,7 @@ import sys
 import os
 
 # Stelle sicher, dass das server-Verzeichnis im Pfad ist
-server_dir = '/home/pi/makerspace-logger/server'
+server_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, server_dir)
 os.chdir(server_dir)
 

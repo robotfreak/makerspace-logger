@@ -6,7 +6,7 @@ Distributed RFID-authenticated usage logging system for makerspace machines.
 
 ```
 ┌─────────────────────────────────────────┐
-│         Proxmox Server (LXC/VM)         │
+│    Server (any Linux host, LXC or VM)   │
 │  ┌───────────────────────────────────┐  │
 │  │   Makerspace Logger (Flask)       │  │
 │  │   • SQLite DB + WAL mode          │  │
@@ -34,20 +34,22 @@ Distributed RFID-authenticated usage logging system for makerspace machines.
                     └────────────────┘
 ```
 
-## Current Deployment (Stand 2026-12-25, Pi 500)
+## Betrieb ohne Docker
 
-| Dienst | Service | Status |
+| Dienst | Üblicher systemd-Name | Start |
 |---|---|---|
-| Flask Server :8080 | `makerspace-logger.service` | active |
-| Web Dashboard | `makerspace-dashboard.service` | active |
-| USB-Serial-Bridge | `usb-serial-bridge.service` | active |
+| Flask Server :8080 | `makerspace-logger.service` | `server/run_flask_8080.py` |
+| USB-Serial-Bridge | `usb-serial-bridge.service` | `server/usb_serial_bridge.py` |
+
+Beide Skripte finden ihre Dateien relativ zum eigenen Ordner. Die Datenbank ist `server/data/makerspace.db`, in `.env`
+mit `DATABASE_PATH` änderbar.
 
 Die Firmware liegt als **Git-Submodule** in `esp32-firmware/` (eigene Historie,
 URL `./esp32-firmware`). Nach Klon des Root-Repos: `git submodule update --init`.
 
 **Firmware-Kommunikationsmodus:** Terminal ↔ Server läuft aktuell über **USB-Serial**
-(`USE_USB_SERIAL 1` in `src/config.h`), weil das WLAN (in-berlin-events) Client-Isolation
-hat. Der Python-Proxy `server/usb_serial_bridge.py` liest `/dev/ttyUSB0` und reicht an
+(`USE_USB_SERIAL 1` in `src/config.h`), weil es auch in WLANs mit Client-Isolation
+funktioniert. Der Python-Proxy `server/usb_serial_bridge.py` liest den seriellen Port (automatisch erkannt, sonst `--port`) und reicht an
 `localhost:8080/api/v1` durch. Verifiziert: `/register` → 201, `/config` → 200, Waage ✓.
 Zurück auf WiFi: `USE_USB_SERIAL 0` in `config.h` setzen und neu flashen.
 
@@ -56,16 +58,15 @@ Zurück auf WiFi: `USE_USB_SERIAL 0` in `config.h` setzen und neu flashen.
 
 ## Quick Start
 
-### 1. Deploy Server on Proxmox
+### 1. Deploy the server
 
 ```bash
-# On your Proxmox host, create an Ubuntu 22.04 LXC container
-# Then inside the container:
+# On any Debian/Ubuntu machine, VM or LXC container
 
 apt update && apt install -y git docker.io docker-compose
 
 # Clone repo
-git clone https://github.com/your-org/makerspace-logger.git
+git clone https://github.com/robotfreak/makerspace-logger.git
 cd makerspace-logger
 
 # Configure
@@ -86,7 +87,7 @@ docker-compose up -d --build
 
 ### 3. Register Your Prusa Core One
 
-Open the dashboard at `http://<proxmox-container-ip>:5000`
+Open the dashboard at `http://<server-ip>:5000`
 
 1. Click **+ Add Machine**
 2. Fill in:
