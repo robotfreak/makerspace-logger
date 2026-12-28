@@ -1,8 +1,18 @@
-#!/home/pi/makerspace-logger/server/venv/bin/python
+#!/usr/bin/env python3
 """Quick test script for the Makerspace Logger server."""
 
+import os
 import sys
-sys.path.insert(0, '/home/pi/makerspace-logger/server')
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'server'))
+
+# Never touch the real database, never send Telegram messages
+from config import Config
+tmp = tempfile.TemporaryDirectory()
+Config.DATABASE_PATH = os.path.join(tmp.name, 'app.db')
+Config.TELEGRAM_BOT_TOKEN = ''
+Config.TELEGRAM_ADMIN_CHAT_ID = ''
 
 from app import create_app
 from app.database import Database
@@ -17,12 +27,7 @@ db = app.db
 # Test 1: Add users
 print("\n--- Test: Users ---")
 with app.app_context():
-    # Clean test users
-    import os
-    if os.path.exists('data/test.db'):
-        os.remove('data/test.db')
-    
-    db_alt = Database('data/test.db')
+    db_alt = Database(os.path.join(tmp.name, 'test.db'))
     
     u1 = User(rfid_uid="A1B2C3D4", name="Peter Recktenwald", email="peter@test.com")
     uid1 = db_alt.add_user(u1)

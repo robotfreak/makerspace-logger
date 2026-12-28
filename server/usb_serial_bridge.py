@@ -7,8 +7,8 @@ forwards them as HTTP requests to the Flask server on localhost:8080,
 and sends back RES:{json} responses.
 
 Protocol:
-  ESP32 → Pi:  REQ:{"m":"POST","e":"/scan","b":"{...}"}\n
-  Pi   → ESP32: RES:{"s":200,"b":"{...}"}\n
+  ESP32 → Host: REQ:{"m":"POST","e":"/scan","b":"{...}"}\n
+  Host → ESP32: RES:{"s":200,"b":"{...}"}\n
 
 Usage:
   python3 usb_serial_bridge.py [--port /dev/ttyUSB0] [--baud 115200] [--server http://localhost:8080]

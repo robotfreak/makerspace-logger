@@ -90,7 +90,7 @@ Wiegen → Anzeige "GEWICHT" → NFC-Tag anlegen → Admin verknüpft Tag in Das
 ```
 ┌──────────┐   POST /filament/weight   ┌──────────┐
 │ Terminal │ ────────────────────────→ │  Server  │
-│  (Waage) │                           │  (Pi500) │
+│  (Waage) │                           │          │
 └──────────┘                           └────┬─────┘
                                             │
                                             ▼

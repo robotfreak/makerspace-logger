@@ -1,8 +1,8 @@
 #!/bin/bash
-# Makerspace Logger - Quick start for testing on Pi 500
+# Makerspace Logger - Quick start for testing
 
-# Find project directory
-PROJECT_DIR="/home/pi/makerspace-logger"
+# Project directory = folder of this script
+PROJECT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 SERVER_DIR="$PROJECT_DIR/server"
 
 # Create data directory
@@ -17,7 +17,7 @@ export FLASK_DEBUG=1
 export PYTHONPATH="$SERVER_DIR"
 
 echo "========================================="
-echo "  Makerspace Logger - Pi 500 Testing"
+echo "  Makerspace Logger - Testing"
 echo "========================================="
 echo "  DB:     $DATABASE_PATH"
 echo "  URL:    http://$(hostname -I | awk '{print $1}'):8080"
