@@ -47,11 +47,11 @@ mit `DATABASE_PATH` änderbar.
 Die Firmware liegt als **Git-Submodule** in `esp32-firmware/` (eigene Historie,
 URL `./esp32-firmware`). Nach Klon des Root-Repos: `git submodule update --init`.
 
-**Firmware-Kommunikationsmodus:** Terminal ↔ Server läuft aktuell über **USB-Serial**
-(`USE_USB_SERIAL 1` in `src/config.h`), weil es auch in WLANs mit Client-Isolation
-funktioniert. Der Python-Proxy `server/usb_serial_bridge.py` liest den seriellen Port (automatisch erkannt, sonst `--port`) und reicht an
-`localhost:8080/api/v1` durch. Verifiziert: `/register` → 201, `/config` → 200, Waage ✓.
-Zurück auf WiFi: `USE_USB_SERIAL 0` in `config.h` setzen und neu flashen.
+**Verbindung Terminal ↔ Server:** Normal ist **WLAN**, die Terminals sprechen den Server direkt an.
+Für Orte ohne brauchbares WLAN (z. B. Messen, Client-Isolation) gibt es **USB-Serial**: Der Python-Proxy
+`server/usb_serial_bridge.py` liest den seriellen Port (automatisch erkannt, sonst `--port`) und reicht an
+`localhost:8080/api/v1` durch. Umschalten: `USE_USB_SERIAL` in `esp32-firmware/.env` auf `0` (WLAN, Standard)
+oder `1` (USB) setzen und neu flashen.
 
 **Offener Punkt:** RFID-Scan-Loop über die Brücke (Karte scannen → `/scan` → Server-Log
 → DB-Eintrag) — noch nicht live verifiziert.
@@ -118,7 +118,8 @@ Open the dashboard at `http://<server-ip>:5000`
 #### Build & Flash
 ```bash
 cd esp32-firmware
-# Edit src/config.h with your WiFi SSID and server URL
+cp .env.example .env
+nano .env  # WiFi, API_BASE_URL (http://<server>:8080/api/v1), TERMINAL_TOKEN; USE_USB_SERIAL=1 for the USB bridge
 pio run --target upload
 ```
 
@@ -212,8 +213,11 @@ For **multi-server setups** or heavy loads, switch to PostgreSQL by:
 
 - Dashboard and admin API need a login: user `admin`, password `ADMIN_PASSWORD` from `.env`.
   Without a password both stay locked.
-- Set `TERMINAL_TOKEN` once the terminal firmware sends it as `X-Terminal-Token`. Until then the
-  terminal endpoints (scan, register, config, usage, filament weight) are open in the local network.
+- Set `TERMINAL_TOKEN` so that only your terminals can use the terminal endpoints (scan, register, config,
+  usage, filament weight). Empty = open in the local network. The terminals send it as `X-Terminal-Token`,
+  in USB mode the bridge does. Order: put the token in `esp32-firmware/.env`, flash all terminals, then set
+  the same value in the server's `.env` and restart. Terminals without the token are rejected (401).
+- Over plain HTTP the token can be read by anyone who can sniff the WiFi.
 - `GET /api/v1/filaments` stays open so that Labelwerk can read the spool list.
 - Set `ABORT_UNAUTHORIZED=false` for a trial phase that only logs and reports.
 - Run exactly one gunicorn worker. The printer poller runs inside the app process.
@@ -227,7 +231,7 @@ For **multi-server setups** or heavy loads, switch to PostgreSQL by:
 
 ### ESP32 not registering
 ```
-Check WiFi credentials in config.h
+Check WiFi credentials in `esp32-firmware/.env`
 Verify server is reachable: curl http://SERVER:5000/api/v1/machines
 Check container network: docker exec makerspace-logger ip addr
 ```
