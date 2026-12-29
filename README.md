@@ -119,15 +119,29 @@ Open the dashboard at `http://<server-ip>:5000`
 ```bash
 cd esp32-firmware
 cp .env.example .env
-nano .env  # WiFi, API_BASE_URL (http://<server>:8080/api/v1), TERMINAL_TOKEN; USE_USB_SERIAL=1 for the USB bridge
+nano .env  # WiFi, API_BASE_URL (http://<server>:8080/api/v1); USE_USB_SERIAL=1 for the USB bridge
 pio run --target upload
 ```
 
 #### Provisioning
-1. Power on ESP32 — it auto-registers with the server
-2. On dashboard → **Terminals**, find your new terminal
-3. Click **Provision** and assign it to `prusacoreone_01`
-4. ESP32 fetches config and shows "Ready to print"
+All terminals run the same firmware. What a terminal does depends on its machine and its settings.
+
+1. Power on the ESP32. It creates its own token, registers with the server and shows a code.
+2. On dashboard → **Terminals**, click **Einrichten** on the new terminal. If the code is the same, click
+   **Ja, freigeben**.
+3. Select the machine, check the connected hardware and save. The terminal takes over the config within 30 seconds.
+
+| Machine type | Default hardware | Behaviour |
+|---|---|---|
+| 3D printer | filament scale | session for the printer, weighing of spools |
+| Vinyl plotter | relay, current sensor | card switches the power on, 5 s without current end the usage |
+| Laser | relay, current sensor | same, but 60 s without current, so that pauses do not cut the power |
+
+Calibration (dashboard → **Einrichten**, the terminal sends its raw values every 30 seconds):
+
+- **Scale:** first save the empty scale as zero, then put a known weight on it and let the factor be calculated.
+- **Current sensor (DC):** take over the value while the machine is off. Then look at the value while it runs and
+  set the threshold clearly below the difference.
 
 ### 5. Register a User
 
@@ -199,7 +213,7 @@ For machines without network APIs (laser, plotter), the ESP32 calls these manual
   [Labelwerk](https://github.com/robotfreak/labelwerk) (`/labelwerk/filament/<id>`) and prints it on a
   Phomemo label printer. Set `LABELWERK_URL` if Labelwerk does not run on `http://localhost:8765`.
   Labelwerk can also list all spools via `GET /api/v1/filaments`.
-- **Terminal provisioning:** Assign new ESP32s to machines
+- **Terminals:** Approve new ESP32s, assign them to machines, set hardware and calibration, block them
 
 ## Database
 
@@ -213,10 +227,14 @@ For **multi-server setups** or heavy loads, switch to PostgreSQL by:
 
 - Dashboard and admin API need a login: user `admin`, password `ADMIN_PASSWORD` from `.env`.
   Without a password both stay locked.
-- Set `TERMINAL_TOKEN` so that only your terminals can use the terminal endpoints (scan, register, config,
-  usage, filament weight). Empty = open in the local network. The terminals send it as `X-Terminal-Token`,
-  in USB mode the bridge does. Order: put the token in `esp32-firmware/.env`, flash all terminals, then set
-  the same value in the server's `.env` and restart. Terminals without the token are rejected (401).
+- Every terminal has its own token. It creates it at the first start, keeps it in flash and sends it as
+  `X-Terminal-Token` together with `X-Terminal-Id`. The server stores only a hash. A terminal works after its
+  approval in the dashboard, only for its assigned machine, and can be blocked there.
+- Terminals with old firmware still work: with the shared `TERMINAL_TOKEN`, or without any check if it is empty.
+  This stays a way in for others too. Once all terminals are updated and approved, set
+  `TERMINAL_OWN_TOKEN_ONLY=true` in the server's `.env` and restart.
+- Update order: server (and `usb_serial_bridge.py`) first, then flash the terminals. A flashed terminal has to be
+  approved once, until then it rejects cards.
 - Over plain HTTP the token can be read by anyone who can sniff the WiFi.
 - `GET /api/v1/filaments` stays open so that Labelwerk can read the spool list.
 - Set `ABORT_UNAUTHORIZED=false` for a trial phase that only logs and reports.

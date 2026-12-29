@@ -97,13 +97,19 @@ def main():
 
                 request_count += 1
                 req_json = line[4:]  # strip "REQ:"
-                print(f"\n[{request_count}] REQ: {req_json[:200]}")
-
                 try:
                     req = json.loads(req_json)
                 except json.JSONDecodeError as e:
                     print(f"  [ERROR] Bad JSON: {e}")
                     continue
+
+                # Token of the terminal, if it has its own. Taken out before anything is printed.
+                token, terminal_id = req.pop("t", None), req.pop("id", None)
+                req_headers = dict(headers)
+                if token and terminal_id:
+                    req_headers["X-Terminal-Id"] = terminal_id
+                    req_headers["X-Terminal-Token"] = token
+                print(f"\n[{request_count}] REQ: {json.dumps(req)[:200]}")
 
                 method = req.get("m", "GET")
                 endpoint = req.get("e", "")
@@ -115,14 +121,14 @@ def main():
                 # Make HTTP request
                 try:
                     if method == "GET":
-                        resp = requests.get(url, headers=headers, timeout=10)
+                        resp = requests.get(url, headers=req_headers, timeout=10)
                     elif method == "POST":
                         resp = requests.post(url, json=json.loads(body) if body else {},
-                                           headers=headers,
+                                           headers=req_headers,
                                            timeout=10)
                     else:
                         resp = requests.request(method, url, data=body,
-                                               headers=headers,
+                                               headers=req_headers,
                                                timeout=10)
 
                     status = resp.status_code

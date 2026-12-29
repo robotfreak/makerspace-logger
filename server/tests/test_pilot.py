@@ -252,6 +252,118 @@ class AppTest(unittest.TestCase):
         self.assertEqual(
             client.post("/api/v1/register", json=body, headers={"X-Terminal-Token": "t"}).status_code, 201)
 
+    def terminal(self, client, terminal_id="AABB", token="s" * 64):
+        """Returns a function that calls the API like a terminal with its own token."""
+        headers = {"X-Terminal-Id": terminal_id, "X-Terminal-Token": token}
+
+        def call(method, path, **json_body):
+            kwargs = {"json": json_body} if method == "POST" else {}
+            return client.open("/api/v1" + path, method=method, headers=headers, **kwargs)
+        return call
+
+    def admin(self, client, method, path, body=None):
+        return client.open("/api/v1" + path, method=method, json=body, headers=self.login())
+
+    def approve(self, client, terminal_id="AABB"):
+        listed = {t["id"]: t for t in self.admin(client, "GET", "/terminals").get_json()}
+        return self.admin(client, "POST", f"/terminals/{terminal_id}/approve",
+                          {"code": listed[terminal_id]["pending_code"]})
+
+    def make_client(self, **extra):
+        app = self.make_app(**extra)
+        app.telegram = Notifier()
+        for machine_id, kind in (("p1", "plotter"), ("l1", "laser"), ("d1", "3dprinter")):
+            app.db.add_machine(Machine(id=machine_id, name=machine_id, type=kind))
+        app.db.add_user(User(rfid_uid="AA", name="Test"))
+        return app.test_client()
+
+    def test_own_token_needs_approval(self):
+        client = self.make_client(TERMINAL_OWN_TOKEN_ONLY=True)
+        call = self.terminal(client)
+        self.assertEqual(call("GET", "/config?terminal_id=AABB").status_code, 401)
+        self.assertEqual(call("POST", "/register", terminal_id="AABB").status_code, 201)
+        resp = call("GET", "/config?terminal_id=AABB")
+        self.assertEqual((resp.status_code, resp.get_json()["reason"]), (403, "terminal_pending"))
+        self.assertEqual(self.admin(client, "POST", "/terminals/AABB/approve", {"code": "0000-0000"}).status_code, 409)
+        self.assertEqual(self.approve(client).status_code, 200)
+        self.assertEqual(call("GET", "/config?terminal_id=AABB").status_code, 200)
+        # someone else with the same id: rejected, the approved token keeps working
+        other = self.terminal(client, token="x" * 64)
+        self.assertEqual(other("GET", "/config?terminal_id=AABB").status_code, 401)
+        other("POST", "/register", terminal_id="AABB")
+        self.assertEqual(other("GET", "/config?terminal_id=AABB").status_code, 403)
+        self.assertEqual(call("GET", "/config?terminal_id=AABB").status_code, 200)
+        # without an id header there is no way around the own token
+        self.assertEqual(client.get("/api/v1/config?terminal_id=AABB").status_code, 401)
+
+    def test_terminal_acts_only_for_its_machine(self):
+        client = self.make_client()
+        call = self.terminal(client)
+        call("POST", "/register", terminal_id="AABB")
+        self.approve(client)
+        self.assertEqual(call("POST", "/scan", machine_id="", rfid_uid="AA").get_json()["reason"], "not_provisioned")
+        self.assertEqual(self.admin(client, "POST", "/terminals/AABB/provision", {"machine_id": "nix"}).status_code, 404)
+        self.admin(client, "POST", "/terminals/AABB/provision", {"machine_id": "l1"})
+        self.assertEqual(call("POST", "/scan", machine_id="p1", rfid_uid="AA").status_code, 403)
+        self.assertTrue(call("POST", "/scan", machine_id="l1", rfid_uid="AA").get_json()["authorized"])
+        foreign = self.admin(client, "POST", "/usage/start", {"machine_id": "p1"}).get_json()["log_id"]
+        self.assertEqual(call("POST", "/usage/end", log_id=foreign, duration_seconds=1).status_code, 403)
+        own = call("POST", "/usage/start", machine_id="l1").get_json()["log_id"]
+        self.assertEqual(call("POST", "/usage/end", log_id=own, duration_seconds=1).status_code, 200)
+        self.assertEqual(call("GET", "/config?terminal_id=CCDD").status_code, 401)
+
+    def test_blocked_terminal(self):
+        client = self.make_client()
+        call = self.terminal(client)
+        call("POST", "/register", terminal_id="AABB")
+        self.approve(client)
+        self.admin(client, "POST", "/terminals/AABB/block", {"blocked": True})
+        self.admin(client, "POST", "/terminals/AABB/provision", {"machine_id": "p1"})
+        for resp in (call("GET", "/config?terminal_id=AABB"), call("POST", "/register", terminal_id="AABB"),
+                     client.get("/api/v1/config?terminal_id=AABB")):
+            self.assertEqual(resp.get_json()["reason"], "terminal_blocked")
+        self.admin(client, "POST", "/terminals/AABB/block", {"blocked": False})
+        self.assertEqual(call("GET", "/config?terminal_id=AABB").get_json()["machine_id"], "p1")
+
+    def test_hardware_settings(self):
+        client = self.make_client()
+        call = self.terminal(client)
+        call("POST", "/register", terminal_id="AABB")
+        self.approve(client)
+        expected = {"d1": (True, False, 5), "p1": (False, True, 5), "l1": (False, True, 60)}
+        for machine_id, values in expected.items():
+            self.admin(client, "POST", "/terminals/AABB/provision", {"machine_id": machine_id})
+            hw = call("GET", "/config?terminal_id=AABB&current_mv=1475").get_json()["hardware"]
+            self.assertEqual((hw["has_scale"], hw["has_relay"], hw["end_delay_s"]), values)
+        put = lambda body: self.admin(client, "PUT", "/terminals/AABB/settings", body).status_code
+        for bad in ({"scale_factor": 0}, {"end_delay_s": "5"}, {"has_relay": 1}, {"x": 1}, {"end_delay_s": 0}, []):
+            self.assertEqual(put(bad), 400, bad)
+        self.assertEqual(put({"has_scale": True, "current_threshold_mv": 90}), 200)
+        hw = call("GET", "/config?terminal_id=AABB&current_mv=1475").get_json()["hardware"]
+        self.assertEqual((hw["has_scale"], hw["current_threshold_mv"], hw["end_delay_s"]), (True, 90, 60))
+        readings = self.admin(client, "GET", "/terminals").get_json()[0]["readings"]
+        self.assertEqual((readings["current_mv"], readings["scale_raw"]), (1475, None))
+
+    def test_old_firmware_keeps_working_until_its_terminal_has_a_token(self):
+        client = self.make_client(TERMINAL_TOKEN="t")
+        old = {"X-Terminal-Token": "t"}
+        self.assertEqual(client.post("/api/v1/register", json={"terminal_id": "AABB"}, headers=old).status_code, 201)
+        self.admin(client, "POST", "/terminals/AABB/provision", {"machine_id": "p1"})
+        resp = client.get("/api/v1/config?terminal_id=AABB", headers=old)
+        self.assertEqual(resp.get_json()["machine_type"], "plotter")
+        self.assertNotIn("hardware", resp.get_json())  # would not fit into its JSON buffer
+        self.terminal(client)("POST", "/register", terminal_id="AABB")
+        self.assertEqual(client.get("/api/v1/config?terminal_id=AABB", headers=old).status_code, 200)
+        self.approve(client)
+        self.assertEqual(client.get("/api/v1/config?terminal_id=AABB", headers=old).status_code, 401)
+
+    def test_registration_is_limited(self):
+        client = self.make_client()
+        for bad in ("a b", '"><script>', "x" * 65, 5):
+            self.assertEqual(client.post("/api/v1/register", json={"terminal_id": bad}).status_code, 400)
+        codes = [client.post("/api/v1/register", json={"terminal_id": f"T{i}"}).status_code for i in range(51)]
+        self.assertEqual(codes, [201] * 50 + [429])
+
     def test_only_one_poller_per_database(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

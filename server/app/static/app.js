@@ -350,15 +350,142 @@ async function loadLogs() {
 async function loadTerminals() {
     try {
         const terminals = await api('GET', '/terminals');
-        const html = terminals.map(t => `<tr>
+        terminalList = terminals;
+        showTerminalReadings();
+        const html = terminals.map((t, i) => `<tr>
             <td><code>${esc(t.id.slice(0,20))}</code></td>
             <td>${esc(t.machine_id||'-')}</td>
-            <td><span class="badge ${t.status==='active'?'ok':'warn'}">${esc(t.status)}</span></td>
+            <td><span class="badge ${t.status==='active'?'ok':t.status==='blocked'?'err':'warn'}">${esc(t.status)}</span></td>
+            <td>${t.pending_code ? '<span class="badge warn">wartet auf Freigabe</span>'
+                : t.own_token ? '<span class="badge ok">eigener</span>' : '<span class="badge warn">alte Firmware</span>'}</td>
             <td>${fmtDate(t.last_seen)}</td>
             <td>${esc(t.ip_address||'-')}</td>
+            <td><button class="btn btn-small" onclick="showTerminal(${i})">Einrichten</button></td>
         </tr>`).join('');
         setHtml('terminals-body', html);
     } catch(e) { console.error('terminals', e); }
+}
+
+const TERMINAL_NUMBERS = ['scale_tare', 'scale_factor', 'current_offset_mv', 'current_threshold_mv', 'end_delay_s'];
+const TERMINAL_FLAGS = ['has_scale', 'has_relay'];
+let terminalList = [];
+let terminalMachines = [];
+let terminalDefaults = {};
+let currentTerminalId = null;
+
+const tField = name => document.getElementById('t-' + name);
+const currentTerminal = () => terminalList.find(t => t.id === currentTerminalId);
+
+function terminalDefaultsForMachine() {
+    const machine = terminalMachines.find(m => m.id === tField('machine').value);
+    return terminalDefaults[machine ? machine.type : ''] || terminalDefaults[''];
+}
+
+async function showTerminal(index) {
+    const t = terminalList[index];
+    try {
+        [terminalMachines, terminalDefaults] = await Promise.all([api('GET', '/machines'), api('GET', '/terminal-defaults')]);
+    } catch(e) { alert(e.message); return; }
+    currentTerminalId = t.id;
+    tField('id').textContent = t.id;
+    tField('pending').style.display = t.pending_code ? 'block' : 'none';
+    tField('code').textContent = t.pending_code || '';
+    tField('block').textContent = t.status === 'blocked' ? 'Entsperren' : 'Sperren';
+    const select = tField('machine');
+    select.replaceChildren(new Option('– nicht zugewiesen –', ''), ...terminalMachines.map(m => new Option(m.name, m.id)));
+    select.value = t.machine_id || '';
+    select.options[0].disabled = !!t.machine_id;
+    fillTerminalSettings(t.settings);
+    showTerminalReadings();
+    showModal('modal-terminal');
+}
+
+function fillTerminalSettings(settings) {
+    const values = { ...terminalDefaultsForMachine(), ...settings };
+    TERMINAL_FLAGS.forEach(k => tField(k).checked = values[k]);
+    TERMINAL_NUMBERS.forEach(k => tField(k).value = values[k]);
+    showTerminalGroups();
+}
+
+// Another machine type has other defaults. Calibration that was entered stays.
+function onTerminalMachineChange() {
+    const { has_scale, has_relay, end_delay_s, ...calibration } = currentTerminal()?.settings || {};
+    fillTerminalSettings(calibration);
+}
+
+function showTerminalGroups() {
+    tField('group-scale').style.display = tField('has_scale').checked ? 'block' : 'none';
+    tField('group-relay').style.display = tField('has_relay').checked ? 'block' : 'none';
+}
+
+function showTerminalReadings() {
+    const r = currentTerminal()?.readings || {};
+    const at = r.at ? ` (${new Date(r.at).toLocaleTimeString('de-DE')})` : '';
+    tField('read-scale').textContent = r.scale_raw == null ? 'noch keiner, kommt alle 30 s nach dem Speichern' : r.scale_raw + at;
+    tField('read-current').textContent = r.current_mv == null ? 'noch keiner, kommt alle 30 s nach dem Speichern' : r.current_mv + ' mV' + at;
+}
+
+function terminalReading(name) {
+    const value = currentTerminal()?.readings?.[name];
+    if (value == null) alert('Das Terminal hat noch keinen Messwert geschickt.');
+    return value;
+}
+
+function useScaleTare() {
+    const raw = terminalReading('scale_raw');
+    if (raw != null) tField('scale_tare').value = raw;
+}
+
+function useScaleWeight() {
+    const raw = terminalReading('scale_raw');
+    if (raw == null) return;
+    const grams = parseFloat((prompt('Wie viel Gramm liegen auf der Waage? Der angezeigte Rohwert muss schon mit Gewicht gemessen sein.') || '').replace(',', '.'));
+    const factor = (raw - Number(tField('scale_tare').value)) / grams;
+    if (!(grams > 0)) return;
+    if (!factor) { alert('Der Rohwert ist derselbe wie bei leerer Waage.'); return; }
+    tField('scale_factor').value = factor.toFixed(4);
+}
+
+function useCurrentOffset() {
+    const mv = terminalReading('current_mv');
+    if (mv != null) tField('current_offset_mv').value = mv;
+}
+
+async function terminalAction(method, path, body) {
+    try {
+        await api(method, `/terminals/${encodeURIComponent(currentTerminalId)}${path}`, body);
+        await loadTerminals();
+        return true;
+    } catch(e) { alert(e.message); return false; }
+}
+
+async function approveTerminal() {
+    if (await terminalAction('POST', '/approve', { code: tField('code').textContent })) tField('pending').style.display = 'none';
+}
+
+async function saveTerminal() {
+    const defaults = terminalDefaultsForMachine();
+    const settings = {};
+    TERMINAL_FLAGS.forEach(k => { if (tField(k).checked !== defaults[k]) settings[k] = tField(k).checked; });
+    for (const k of TERMINAL_NUMBERS) {
+        const text = tField(k).value.trim();
+        if (text !== '' && Number(text) !== defaults[k]) settings[k] = Number(text);
+    }
+    const machine = tField('machine').value;
+    if (!await terminalAction('PUT', '/settings', settings)) return;
+    if (machine && machine !== currentTerminal()?.machine_id
+        && !await terminalAction('POST', '/provision', { machine_id: machine })) return;
+    closeModal('modal-terminal');
+}
+
+async function toggleTerminalBlock() {
+    const blocked = currentTerminal()?.status !== 'blocked';
+    if (await terminalAction('POST', '/block', { blocked })) closeModal('modal-terminal');
+}
+
+async function deleteTerminal() {
+    if (!confirm('Terminal löschen? Läuft es noch, meldet es sich neu an und wartet auf Freigabe.')) return;
+    if (await terminalAction('DELETE', '')) closeModal('modal-terminal');
 }
 
 // ── Modal handling ──────────────────────────────────────────
@@ -681,6 +808,8 @@ window.showModal = showModal;
 window.closeModal = closeModal;
 window.addMachine = addMachine;
 window.addUser = addUser;
+Object.assign(window, { showTerminal, onTerminalMachineChange, showTerminalGroups, useScaleTare, useScaleWeight,
+    useCurrentOffset, approveTerminal, saveTerminal, toggleTerminalBlock, deleteTerminal });
 window.addGuestCard = addGuestCard;
 window.toggleUser = toggleUser;
 window.toggleGuestCard = toggleGuestCard;

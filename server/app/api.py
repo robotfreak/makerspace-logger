@@ -1,15 +1,23 @@
 """REST API endpoints for ESP32 terminals and dashboard."""
 
-from flask import Blueprint, request, jsonify, current_app
+import re
+
+from flask import Blueprint, request, jsonify, current_app, g
 from datetime import datetime, timedelta
 from app.models import User, GuestCard, MachinePricing, Filament
-from app import spoolman_client
+from app import spoolman_client, terminal_settings
 
 api_bp = Blueprint('api', __name__)
 
 # In-memory store for filament-discovery by terminal id
 # { terminal_id: {"uid": uid, "detected_at": datetime, "scanned": False} }
 _filament_discovery: dict = {}
+
+# Latest raw sensor values by terminal id, shown in the dashboard for calibration
+terminal_readings: dict = {}
+
+# Registering needs no approval, so limit how many unapproved terminals can pile up
+MAX_NEW_TERMINALS = 50
 
 @api_bp.route('/scan', methods=['POST'])
 def scan():
@@ -360,7 +368,17 @@ def terminal_register():
     if not terminal_id:
         return jsonify({"error": "missing terminal_id"}), 400
     
-    current_app.db.register_terminal(terminal_id, ip_address)
+    db = current_app.db
+    # Anyone may register, and the dashboard shows the id
+    if not isinstance(terminal_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", terminal_id):
+        return jsonify({"error": "invalid terminal_id"}), 400
+    if not db.get_terminal(terminal_id) and db.count_new_terminals() >= MAX_NEW_TERMINALS:
+        return jsonify({"error": "too many unapproved terminals"}), 429
+    
+    db.register_terminal(terminal_id, ip_address)
+    token_hash = g.get("terminal_token_hash")
+    if token_hash:
+        db.request_terminal_token(terminal_id, token_hash)
     return jsonify({"status": "registered", "terminal_id": terminal_id}), 201
 
 
@@ -382,7 +400,9 @@ def terminal_config():
     
     pricing = current_app.db.get_machine_pricing(terminal.machine_id) if terminal.machine_id else None
     
-    return jsonify({
+    current_app.db.touch_terminal(terminal.id, request.remote_addr)
+    
+    config = {
         "terminal_id": terminal.id,
         "status": terminal.status,
         "machine_id": terminal.machine_id,
@@ -390,7 +410,13 @@ def terminal_config():
         "machine_type": machine.type if machine else None,
         "cost_per_min": (pricing.hourly_rate_euro / 60.0) if pricing else 0.0,
         "auth_window_seconds": 300
-    })
+    }
+    # Old firmware has too little memory for a longer answer, so only for terminals with their own token
+    if g.get("terminal"):
+        config["hardware"] = terminal_settings.effective(terminal.settings, machine.type if machine else None)
+        readings = {key: request.args.get(key, type=int) for key in ("scale_raw", "current_mv")}
+        terminal_readings[terminal.id] = {**readings, "at": datetime.now().isoformat()}
+    return jsonify(config)
 
 
 # ── Dashboard API routes ──────────────────────────────────────────────

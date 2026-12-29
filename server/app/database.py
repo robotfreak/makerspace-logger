@@ -180,7 +180,15 @@ class Database:
             self._migrate_pricing_columns(conn)
             self._migrate_filaments_columns(conn)
             self._migrate_spoolman_column(conn)
+            self._migrate_terminal_columns(conn)
             conn.commit()
+
+    def _migrate_terminal_columns(self, conn):
+        """Add own token and hardware settings per terminal if not present."""
+        cols = [row[1] for row in conn.execute("PRAGMA table_info(terminals)").fetchall()]
+        for name in ("token_hash", "pending_hash", "settings"):
+            if name not in cols:
+                conn.execute(f"ALTER TABLE terminals ADD COLUMN {name} TEXT")
 
     def _migrate_guest_card_columns(self, conn):
         """Add guest_card_id, job_id, job_started_at to sessions, guest_card_id to usage_logs, user billing fields if not present."""
@@ -549,12 +557,53 @@ class Database:
     def provision_terminal(self, terminal_id: str, machine_id: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute(
-                "UPDATE terminals SET machine_id = ?, status = 'active' WHERE id = ?",
+                "UPDATE terminals SET machine_id = ?, "
+                "status = CASE status WHEN 'blocked' THEN 'blocked' ELSE 'active' END WHERE id = ?",
                 (machine_id, terminal_id)
             )
             conn.commit()
             return cur.rowcount > 0
     
+    def _update_terminal(self, sql: str, params: tuple) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(sql, params)
+            conn.commit()
+            return cur.rowcount > 0
+
+    def touch_terminal(self, terminal_id: str, ip_address: Optional[str] = None) -> bool:
+        return self._update_terminal("UPDATE terminals SET last_seen = ?, ip_address = ? WHERE id = ?",
+                                     (datetime.now(), ip_address, terminal_id))
+
+    def request_terminal_token(self, terminal_id: str, token_hash: str) -> bool:
+        """Remember a new token until it is approved. An approved token stays valid."""
+        return self._update_terminal(
+            "UPDATE terminals SET pending_hash = ? WHERE id = ? AND token_hash IS NOT ?",
+            (token_hash, terminal_id, token_hash))
+
+    def approve_terminal_token(self, terminal_id: str, token_hash: str) -> bool:
+        return self._update_terminal(
+            "UPDATE terminals SET token_hash = pending_hash, pending_hash = NULL WHERE id = ? AND pending_hash = ?",
+            (terminal_id, token_hash))
+
+    def set_terminal_blocked(self, terminal_id: str, blocked: bool) -> bool:
+        return self._update_terminal(
+            "UPDATE terminals SET status = CASE WHEN ? THEN 'blocked' "
+            "WHEN machine_id IS NULL THEN 'unprovisioned' ELSE 'active' END WHERE id = ?",
+            (int(blocked), terminal_id))
+
+    def set_terminal_settings(self, terminal_id: str, settings: Dict[str, Any]) -> bool:
+        return self._update_terminal("UPDATE terminals SET settings = ? WHERE id = ?",
+                                     (json.dumps(settings), terminal_id))
+
+    def delete_terminal(self, terminal_id: str) -> bool:
+        return self._update_terminal("DELETE FROM terminals WHERE id = ?", (terminal_id,))
+
+    def count_new_terminals(self) -> int:
+        """Terminals nobody has approved or assigned yet."""
+        with self._connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM terminals WHERE token_hash IS NULL "
+                                "AND machine_id IS NULL").fetchone()[0]
+
     def get_terminal(self, terminal_id: str) -> Optional[Terminal]:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM terminals WHERE id = ?", (terminal_id,)).fetchone()
@@ -646,7 +695,10 @@ class Database:
             machine_id=row["machine_id"],
             status=row["status"],
             last_seen=row["last_seen"],
-            ip_address=row["ip_address"]
+            ip_address=row["ip_address"],
+            token_hash=row["token_hash"],
+            pending_hash=row["pending_hash"],
+            settings=json.loads(row["settings"] or "{}")
         )
     
     # ── Guest Cards ─────────────────────────────────────────────────
