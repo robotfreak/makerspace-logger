@@ -21,7 +21,9 @@ class Config:
     
     # Access control
     ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')    # user name: admin
-    TERMINAL_TOKEN = os.environ.get('TERMINAL_TOKEN', '')    # header X-Terminal-Token
+    TERMINAL_TOKEN = os.environ.get('TERMINAL_TOKEN', '')    # shared token of terminals with old firmware
+    # True: only terminals with their own approved token, no shared token and no open access
+    TERMINAL_OWN_TOKEN_ONLY = os.environ.get('TERMINAL_OWN_TOKEN_ONLY', '').strip().lower() in ('true', '1', 'yes', 'on')
     
     # False: unauthorized prints are only logged and reported, not aborted
     ABORT_UNAUTHORIZED = os.environ.get('ABORT_UNAUTHORIZED', 'true').strip().lower() not in ('false', '0', 'no', 'off')

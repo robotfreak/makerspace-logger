@@ -63,9 +63,12 @@ class UsageLog:
 class Terminal:
     id: str = ""           # terminal_id (e.g. MAC address)
     machine_id: Optional[str] = None
-    status: str = "unprovisioned"  # "unprovisioned", "active", "inactive"
+    status: str = "unprovisioned"  # "unprovisioned", "active", "blocked"
     last_seen: Optional[datetime] = None
     ip_address: Optional[str] = None
+    token_hash: Optional[str] = None     # approved token (SHA-256)
+    pending_hash: Optional[str] = None   # token waiting for approval in the dashboard
+    settings: Dict[str, Any] = field(default_factory=dict)  # see terminal_settings.py
 
 @dataclass
 class GuestCard:

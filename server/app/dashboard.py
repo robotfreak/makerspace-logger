@@ -4,6 +4,9 @@ import os
 from urllib.parse import urlencode
 
 from flask import Blueprint, jsonify, request, send_from_directory, current_app, redirect
+from app import terminal_settings
+from app.api import terminal_readings
+from app.auth import token_code
 from app.models import Machine
 
 dashboard_bp = Blueprint('dashboard', __name__)
@@ -76,7 +79,11 @@ def get_terminals():
         "machine_id": t.machine_id,
         "status": t.status,
         "last_seen": t.last_seen.isoformat() if t.last_seen else None,
-        "ip_address": t.ip_address
+        "ip_address": t.ip_address,
+        "own_token": bool(t.token_hash),
+        "pending_code": token_code(t.pending_hash),
+        "settings": t.settings,
+        "readings": terminal_readings.get(t.id)
     } for t in terminals])
 
 @dashboard_bp.route('/api/v1/terminals/<terminal_id>/provision', methods=['POST'])
@@ -85,8 +92,50 @@ def provision_terminal(terminal_id):
     machine_id = data.get('machine_id')
     if not machine_id:
         return jsonify({"error": "machine_id required"}), 400
+    if not current_app.db.get_machine(machine_id):
+        return jsonify({"error": "machine not found"}), 404
     
     success = current_app.db.provision_terminal(terminal_id, machine_id)
     if not success:
+        return jsonify({"error": "terminal not found"}), 404
+    return jsonify({"ok": True})
+
+@dashboard_bp.route('/api/v1/terminal-defaults', methods=['GET'])
+def get_terminal_defaults():
+    """Default settings by machine type, "" for all other types."""
+    return jsonify({t: terminal_settings.defaults(t) for t in ("", *terminal_settings.BY_TYPE)})
+
+@dashboard_bp.route('/api/v1/terminals/<terminal_id>/approve', methods=['POST'])
+def approve_terminal(terminal_id):
+    """Accept the token the terminal registered with. The code makes sure it is the one the admin saw."""
+    code = (request.get_json() or {}).get('code')
+    terminal = current_app.db.get_terminal(terminal_id)
+    if not terminal or not terminal.pending_hash:
+        return jsonify({"error": "nothing to approve"}), 404
+    if code != token_code(terminal.pending_hash) or \
+            not current_app.db.approve_terminal_token(terminal_id, terminal.pending_hash):
+        return jsonify({"error": "code has changed, please compare again"}), 409
+    return jsonify({"ok": True})
+
+@dashboard_bp.route('/api/v1/terminals/<terminal_id>/block', methods=['POST'])
+def block_terminal(terminal_id):
+    blocked = (request.get_json() or {}).get('blocked', True)
+    if not current_app.db.set_terminal_blocked(terminal_id, bool(blocked)):
+        return jsonify({"error": "terminal not found"}), 404
+    return jsonify({"ok": True})
+
+@dashboard_bp.route('/api/v1/terminals/<terminal_id>/settings', methods=['PUT'])
+def set_terminal_settings(terminal_id):
+    try:
+        settings = terminal_settings.validate(request.get_json())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not current_app.db.set_terminal_settings(terminal_id, settings):
+        return jsonify({"error": "terminal not found"}), 404
+    return jsonify({"ok": True})
+
+@dashboard_bp.route('/api/v1/terminals/<terminal_id>', methods=['DELETE'])
+def delete_terminal(terminal_id):
+    if not current_app.db.delete_terminal(terminal_id):
         return jsonify({"error": "terminal not found"}), 404
     return jsonify({"ok": True})
